@@ -22,7 +22,8 @@ The repository holds two independent applications. The only link between them is
 | `backend/` | **Editor API**: staff login, PDF export with Puppeteer, AWS S3 save/load, MySQL | Node.js, Express | use the editor |
 | `automatic grading/` | **Classroom**: teachers publish worksheet PDFs; students answer on a tablet or upload a photo/scan of the printed page; free local handwriting reading marks answers, with teacher review for anything uncertain | Python, FastAPI, SQLite, OpenCV, local OCR models | mark student work |
 | `sample-worksheets/` | Six exported sample worksheets and 12 synthetic filled test copies | PDF | test the classroom |
-| `OCR/` | Earlier intern prototype, kept for reference and its photographed test sheets. It is not run. | — | nothing |
+
+The obsolete root `OCR/` prototype has been removed. The current classroom uses its own `automatic grading/app/ocr.py` and local models. Its six photographed evaluation sets are preserved in `automatic grading/tests/fixtures/handwriting_photos`; see the [retirement audit](automatic%20grading/docs/LEGACY-OCR-AUDIT.md#retirement-audit-2026-09-23).
 
 ## Before you start
 
@@ -56,10 +57,10 @@ Things that are deliberately **not** in Git, so every computer creates its own:
 
 ```bash
 cd backend
-npm install
+npm ci
 ```
 
-`npm install` also downloads the Chrome build that Puppeteer uses for PDF export.
+`npm ci` installs the versions recorded in `package-lock.json` and also downloads the Chrome build that Puppeteer uses for PDF export.
 
 Create `backend/.env` from the example (Windows: `copy .env.example .env`; macOS/Linux: `cp .env.example .env`), then edit it:
 
@@ -79,7 +80,7 @@ In a second terminal:
 
 ```bash
 cd frontend
-npm install
+npm ci
 npm run dev
 ```
 
@@ -89,7 +90,7 @@ Open `http://localhost:5173`. The frontend forwards `/api` calls to the backend 
 
 ## 3. Run the classroom (automatic grading)
 
-The classroom does not need the editor, Node.js or MySQL. It uses the sample PDFs, or any PDF exported from the editor.
+The classroom does not need the editor, Node.js or MySQL. It uses the sample PDFs, or any PDF exported from the editor. Local `run.py` uses process environment variables and does not automatically load `.env`; the classroom `.env.example` is for Docker Compose, which does load `.env`.
 
 **Windows (PowerShell)**
 
@@ -136,15 +137,44 @@ The classroom has automated tests. From `automatic grading`:
 
 ```powershell
 .\.venv\Scripts\python -m unittest discover -s tests
-node --test tests/ink.test.mjs tests/session.test.mjs
+npm test
 ```
 
-The browser workflow checks (`node tools/browser_smoke.cjs`, `tools/student_retry_smoke.cjs`, `tools/paper_upload_smoke.cjs`) reuse Puppeteer from `backend/node_modules`, so run `npm install` in `backend` first. The editor has no automated test suite.
+The browser workflow checks (`node tools/browser_smoke.cjs`, `tools/student_retry_smoke.cjs`, `tools/paper_upload_smoke.cjs`, `tools/workspace_smoke.cjs`) reuse Puppeteer from `backend/node_modules`, so run `npm ci` in `backend` first. The editor has no automated test suite.
 
 ## Keeping data private
 
 - Never commit `.env` files or anything under `automatic grading/data/` or `automatic grading/artifacts/`. The root `.gitignore` already excludes them.
 - `automatic grading/data/` contains student accounts, answers and uploaded paper photos. Back it up privately.
+
+## Working with another developer
+
+**First time:** clone the repository, then follow the setup steps above for the applications you need. Install Node/Python dependencies, configure your own backend `.env` and running MySQL server when using the editor, and download the local OCR models if you need automatic handwriting recognition. Running `npm ci` in the repository root only installs the optional `convert.js` utility's dependencies; it does not install the frontend or backend.
+
+**Later updates:** commit or stash your local work, then run this from the repository root:
+
+```bash
+git pull --ff-only
+```
+
+Pulling updates versioned files. It does not install packages, start services, or transfer another developer's `.env`, accounts, student uploads, SQLite database or downloaded models. Each checkout has its own classroom data.
+
+If the frontend or backend dependency manifests changed, reinstall the affected application's dependencies:
+
+```bash
+npm ci --prefix frontend
+npm ci --prefix backend
+```
+
+If Python requirements changed, use the existing classroom virtual environment. On Windows, from the repository root:
+
+```powershell
+& ".\automatic grading\.venv\Scripts\python.exe" -m pip install -r ".\automatic grading\requirements.txt"
+```
+
+On macOS/Linux, use `"automatic grading/.venv/bin/python"` instead. Update `requirements-ocr.txt` dependencies too when that file changes and you use handwriting recognition. Re-run `tools/download_model.py` from `automatic grading` when model definitions change; normal pulls do not need another model download. Restart affected servers after updating. If `git pull --ff-only` reports diverged commits, merge or rebase with your teammate instead of overwriting local work.
+
+When sharing changes, commit source code, lockfiles, requirements, `.env.example` templates, sample PDFs and test fixtures. The root `.gitignore` excludes local environments, generated output and private runtime data. Ignore rules do not remove files already committed to Git.
 
 ## 🛠️ Tech stack
 

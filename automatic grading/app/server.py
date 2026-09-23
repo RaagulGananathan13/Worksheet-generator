@@ -33,6 +33,7 @@ from .auth import (
     verify_password,
 )
 from .database import Database
+from .presentation import resolve_answer_alignment
 from .schemas import AnswersUpdate, ReviewUpdate, WorksheetUpdate
 
 
@@ -204,9 +205,10 @@ class GradingQueue:
             self.thread.join(timeout=5)
 
 
-def public_questions(questions, teacher=False):
+def public_questions(questions, teacher=False, sha256=None):
     private = {"expected", "tolerance", "case_sensitive"}
-    return questions if teacher else [{key: value for key, value in question.items() if key not in private} for question in questions]
+    presented = [{**question, "answer_alignment": resolve_answer_alignment(question, sha256)} for question in questions]
+    return presented if teacher else [{key: value for key, value in question.items() if key not in private} for question in presented]
 
 
 def public_paper(value):
@@ -224,7 +226,7 @@ def worksheet_object(row, user):
     return {
         "id": row["id"], "title": row["title"], "published": bool(row["published"]),
         "revision": row["revision"], "pages": json.loads(row["pages"]),
-        "questions": public_questions(json.loads(row["questions"]), user["role"] == "teacher"),
+        "questions": public_questions(json.loads(row["questions"]), user["role"] == "teacher", row["sha256"]),
         "notes": row["notes"] if user["role"] == "teacher" else "",
     }
 
@@ -240,7 +242,7 @@ def attempt_object(row, user):
         "submission_mode": row.get("submission_mode") or "online",
         "paper": public_paper(row.get("paper")),
         "answers": json.loads(row["answers"]),
-        "questions": public_questions(json.loads(row["questions"]), user["role"] == "teacher"),
+        "questions": public_questions(json.loads(row["questions"]), user["role"] == "teacher", row["sha256"]),
         "results": json.loads(row["results"]), "summary": json.loads(row["summary"]),
         "title": row["title"], "pages": json.loads(row["pages"]),
         "worksheet_revision": row["worksheet_revision"],

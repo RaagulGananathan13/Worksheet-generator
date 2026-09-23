@@ -148,6 +148,11 @@ class DemoReplayTests(unittest.TestCase):
             self.run_replay()
         self.assert_no_save()
 
+    def test_presentation_alignment_does_not_change_saved_ink_geometry(self):
+        self.server.attempt["questions"][0]["answer_alignment"] = "right"
+        result = self.run_replay()
+        self.assertEqual(result["answers"], self.fixture.answers)
+
     def test_question_identity_change_refused(self):
         self.server.attempt["questions"][0]["id"] = "another"
         with self.assertRaisesRegex(ReplayError, "questions differ"):

@@ -18,8 +18,10 @@ import textwrap
 
 import pypdfium2 as pdfium
 from reportlab.lib.utils import simpleSplit
-from reportlab.pdfbase.pdfmetrics import stringWidth
+from reportlab.pdfbase.pdfmetrics import getAscentDescent, stringWidth
 from reportlab.pdfgen.canvas import Canvas
+
+from .presentation import resolve_answer_alignment
 
 
 MAX_BYTES = 20 * 1024 * 1024
@@ -167,8 +169,25 @@ def _region(question, page_width, page_height):
     )
 
 
-def _typed_answer(canvas, text, x, top, width, height, page_height):
+def _typed_answer(canvas, text, x, top, width, height, page_height, kind="text", alignment="center"):
     text = _display(text)
+    if kind == "number":
+        # Helvetica's digits have equal advances, matching the browser's tabular
+        # numeric layout. Both views use page units, not a fixed screen font size.
+        size = min(28, height * 0.65)
+        padding = width * 0.08
+        measured = stringWidth(text, "Helvetica", size)
+        available = max(0.1, width - 2 * padding)
+        if measured > available:
+            size *= available / measured
+        measured = stringWidth(text, "Helvetica", size)
+        left = (x + padding if alignment == "left" else x + width - padding - measured
+                if alignment == "right" else x + (width - measured) / 2)
+        ascent, descent = getAscentDescent("Helvetica", size)
+        baseline = page_height - (top + height / 2) - (ascent + descent) / 2
+        canvas.setFont("Helvetica", size)
+        canvas.drawString(left, baseline, text)
+        return
     size = min(18, max(7, height / 2.5))
     lines = []
     while size >= 6:
@@ -184,11 +203,111 @@ def _typed_answer(canvas, text, x, top, width, height, page_height):
     start = top + max(size, (height - len(lines) * line_height) / 2 + size)
     for index, line in enumerate(lines):
         # PDF text uses a bottom-left origin; stored ink uses top-left origin.
-        left = x + max(0, (width - stringWidth(line, "Helvetica", size)) / 2)
+        measured = stringWidth(line, "Helvetica", size)
+        left = (x + 2 if alignment == "left" else x + max(2, width - 2 - measured)
+                if alignment == "right" else x + max(0, (width - measured) / 2))
         canvas.drawString(left, page_height - start - index * line_height, line)
 
 
-def _draw_answer(canvas, question, answer, result, page_width, page_height):
+def _result_marker_box(question, page_width, page_height, marker_width, marker_height, neighbors=(), markers=(), allow_above=True):
+    """Find space beside the answer; never put a result over saved handwriting."""
+    x, top, width, height = _region(question, page_width, page_height)
+    gap, edge = 4, 2
+    bottom_edge = min(28, page_height * .04)
+    vertical = min(max(edge, top + (height - marker_height) / 2), page_height - bottom_edge - marker_height)
+    horizontal = min(max(edge, x + width - marker_width), page_width - edge - marker_width)
+    candidates = [
+        (x + width + gap, vertical),
+        (horizontal, top + height + gap),
+        (x - gap - marker_width, vertical),
+    ]
+    if allow_above:
+        candidates.append((horizontal, top - gap - marker_height))
+
+    def overlaps(first, second):
+        ax, ay, aw, ah = first
+        bx, by, bw, bh = second
+        return ax < bx + bw and ax + aw > bx and ay < by + bh and ay + ah > by
+
+    regions = [_region(other, page_width, page_height) for other in neighbors
+               if other.get("page") == question.get("page") and other.get("id") != question.get("id")]
+    for left, marker_top in candidates:
+        box = (left, marker_top, marker_width, marker_height)
+        if (left >= edge and marker_top >= edge and left + marker_width <= page_width - edge
+                and marker_top + marker_height <= page_height - bottom_edge
+                and not overlaps(box, (x, top, width, height))
+                and not any(overlaps(box, region) for region in [*regions, *markers])):
+            return box
+    return None
+
+
+def _draw_result_marker(canvas, question, result, page_width, page_height, neighbors=(), markers=None):
+    pending = result.get("awarded") is None or result.get("status") == "pending_review"
+    status = "pending_review" if pending else result.get("status")
+    label = ("Review" if pending else "Correct" if status == "correct" else "Incorrect"
+             if status == "incorrect" else f"{result['awarded']:g}/{result['max_points']:g}")
+    color = ((0.10, 0.48, 0.31) if status == "correct" else (0.75, 0.23, 0.21)
+             if status == "incorrect" else (0.65, 0.39, 0.03))
+    occupied = markers if markers is not None else []
+    box, fallback = None, False
+    # Above an arithmetic answer are usually the printed operands. A small
+    # symbol in the side margin is preferable to covering those operands.
+    for compact, above in ((False, False), (True, False), (False, True), (True, True)):
+        marker_width, marker_height = (14, 14) if compact else (52, 18)
+        box = _result_marker_box(question, page_width, page_height, marker_width, marker_height,
+                                 neighbors, occupied, allow_above=above)
+        if box is not None:
+            break
+    icon, label_size = (12 if compact else 16), 7
+    if box is None:
+        # No outside space exists for e.g. a full-page drawing. Use a small open
+        # symbol at the nearest page edge without painting over the saved work.
+        x, top, width, height = _region(question, page_width, page_height)
+        box = (max(2, min(x + width + 4, page_width - 16)),
+               max(2, min(top + (height - 14) / 2, page_height - 16)), 14, 14)
+        fallback = True
+    occupied.append(box)
+    left, top, width, height = box
+    bottom = page_height - top - height
+    if not fallback:
+        canvas.setFillColorRGB(1, 1, 1)
+        canvas.roundRect(left, bottom, width, height, 3, stroke=0, fill=1)
+    canvas.setStrokeColorRGB(*color)
+    canvas.setFillColorRGB(*color)
+    canvas.setLineWidth(2)
+    x, y = left + 1, bottom + (height - icon) / 2
+    scale = icon / 16
+    if status == "correct":
+        path = canvas.beginPath()
+        path.moveTo(x + 2 * scale, y + 8 * scale)
+        path.lineTo(x + 6 * scale, y + 3 * scale)
+        path.lineTo(x + 14 * scale, y + 14 * scale)
+        canvas.drawPath(path)
+    elif status == "incorrect":
+        canvas.line(x + 3 * scale, y + 3 * scale, x + 13 * scale, y + 13 * scale)
+        canvas.line(x + 3 * scale, y + 13 * scale, x + 13 * scale, y + 3 * scale)
+    else:
+        canvas.circle(x + 8 * scale, y + 8 * scale, 6 * scale, stroke=1, fill=0)
+        canvas.setFont("Helvetica-Bold", 10 * scale)
+        canvas.drawCentredString(x + 8 * scale, y + 4.5 * scale, "?" if pending else "~")
+    if not compact:
+        label_width = stringWidth(label, "Helvetica", label_size)
+        if label_width > width - icon - 6:
+            label_size *= (width - icon - 6) / label_width
+        canvas.setFont("Helvetica", label_size)
+        canvas.drawString(left + icon + 4, bottom + (height - label_size) / 2 + 1, label)
+    else:
+        # Preserve a searchable text equivalent when only the icon fits, much
+        # like the browser badge's accessible label, without obscuring the paper.
+        text = canvas.beginText(left, bottom + 3)
+        text.setFont("Helvetica", 7)
+        text.setTextRenderMode(3)
+        text.textOut(label)
+        text.setTextRenderMode(0)
+        canvas.drawText(text)
+
+
+def _draw_answer(canvas, question, answer, result, page_width, page_height, sha256=None, neighbors=(), markers=None):
     x, top, width, height = _region(question, page_width, page_height)
     canvas.saveState()
     try:
@@ -220,7 +339,8 @@ def _draw_answer(canvas, question, answer, result, page_width, page_height):
                 canvas.setLineWidth(2)
                 canvas.ellipse(ox, page_height - otop - oh, ox + ow, page_height - otop, stroke=1, fill=0)
             else:
-                _typed_answer(canvas, answer["text"], x, top, width, height, page_height)
+                _typed_answer(canvas, answer["text"], x, top, width, height, page_height,
+                              kind=question.get("kind", "text"), alignment=resolve_answer_alignment(question, sha256))
         if result:
             color = (0.10, 0.48, 0.31) if result["status"] == "correct" else (0.75, 0.23, 0.21)
             if result["status"] in {"pending_review", "partial"}:
@@ -229,9 +349,7 @@ def _draw_answer(canvas, question, answer, result, page_width, page_height):
             canvas.setFillColorRGB(*color)
             canvas.setLineWidth(0.8)
             canvas.rect(x, page_height - top - height, width, height, stroke=1, fill=0)
-            mark = "Review" if result.get("awarded") is None else f"{result['awarded']:g}/{result['max_points']:g}"
-            canvas.setFont("Helvetica", 7)
-            canvas.drawString(x, page_height - max(9, top - 2), mark)
+            _draw_result_marker(canvas, question, result, page_width, page_height, neighbors, markers)
     finally:
         canvas.restoreState()
 
@@ -312,9 +430,12 @@ def report_pdf(pdf_path: Path, attempt: dict, backgrounds: list | None = None) -
         if backgrounds and index < len(backgrounds) and Path(backgrounds[index]).is_file():
             background = Path(backgrounds[index])
         canvas.drawImage(str(background), 0, 0, width=width, height=height)
+        markers = []
         for question in attempt.get("questions", []):
             if question["page"] == index:
-                _draw_answer(canvas, question, attempt.get("answers", {}).get(question["id"], {}), results.get(question["id"]), width, height)
+                _draw_answer(canvas, question, attempt.get("answers", {}).get(question["id"], {}),
+                             results.get(question["id"]), width, height, sha256=pdf_path.stem,
+                             neighbors=attempt.get("questions", []), markers=markers)
         canvas.showPage()
     _draw_summary(canvas, attempt)
     canvas.save()

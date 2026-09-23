@@ -118,6 +118,24 @@ class APITests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.teacher.get("/api/session")).json()["user"], None)
         self.assertEqual((await self.teacher.get("/api/worksheets")).status_code, 401)
 
+    async def test_answer_alignment_is_public_and_keeps_the_attempt_snapshot(self):
+        question = {**self.question(), "answer_alignment": "right"}
+        worksheet = await self.worksheet([question])
+        attempt = await self.attempt(worksheet)
+        self.assertEqual(attempt["questions"][0]["answer_alignment"], "right")
+        for field in ("expected", "tolerance", "case_sensitive"):
+            self.assertNotIn(field, attempt["questions"][0])
+        updated = await self.teacher.put(f"/api/worksheets/{worksheet['id']}", json={
+            "title": worksheet["title"], "questions": [{**question, "answer_alignment": "left"}],
+            "published": True, "keys_confirmed": True, "revision": worksheet["revision"],
+        })
+        self.assertEqual(updated.status_code, 200, updated.text)
+        for client in (self.teacher, self.student):
+            visible = (await client.get(f"/api/worksheets/{worksheet['id']}")).json()
+            self.assertEqual(visible["questions"][0]["answer_alignment"], "left")
+            original = (await client.get(f"/api/attempts/{attempt['id']}")).json()
+            self.assertEqual(original["questions"][0]["answer_alignment"], "right")
+
     async def test_origin_and_csrf_enforced(self):
         response = await self.teacher.post("/api/logout", headers={"Origin": "https://untrusted.example"})
         self.assertEqual(response.status_code, 403)

@@ -1,0 +1,113 @@
+{
+  "description": "Original six photographed worksheet sets preserved from the retired root OCR prototype, byte-for-byte. Evaluation only; no prototype code or credentials.",
+  "files": [
+    {
+      "file": "photos/box test -tpl_1757837807.jpg",
+      "original_path": "OCR/test cases (2)/test cases/handwritten images/box test -tpl_1757837807.jpg",
+      "sha256": "c2c432593aa9f54273aa5664baad6f6f62b4191829bda74fd6ba7e007e3a26ca",
+      "bytes": 97797
+    },
+    {
+      "file": "blank_templates/worksheet_tpl_1757837807.png",
+      "original_path": "OCR/test cases (2)/test cases/setup templates/worksheet_tpl_1757837807.png",
+      "sha256": "261a1b26c1f6879727e114396ff3b822aef0beeda4a82bbd41984e8538243f7c",
+      "bytes": 286326
+    },
+    {
+      "file": "regions/tpl_1757837807.json",
+      "original_path": "OCR/Grading worksheet/Grading worksheet/data/answer_templates/tpl_1757837807.json",
+      "sha256": "529714249e32bd487d6074f706d2ef9db4ca8afbec8d9ba601b2c37ad6c393c9",
+      "bytes": 3554
+    },
+    {
+      "file": "photos/box test-tpl_1757571776.jpg",
+      "original_path": "OCR/test cases (2)/test cases/handwritten images/box test-tpl_1757571776.jpg",
+      "sha256": "3ed9a2896e946f8b49836d0762984b24fc3789c2898080bd2f535506301596e8",
+      "bytes": 58181
+    },
+    {
+      "file": "blank_templates/worksheet_tpl_1757571776.png",
+      "original_path": "OCR/test cases (2)/test cases/setup templates/worksheet_tpl_1757571776.png",
+      "sha256": "96bcff712504da252e3c0a833858e0caaaa18e188ba59aaabf7deb6872d91362",
+      "bytes": 196995
+    },
+    {
+      "file": "regions/tpl_1757571776.json",
+      "original_path": "OCR/Grading worksheet/Grading worksheet/data/answer_templates/tpl_1757571776.json",
+      "sha256": "7e79936100d0fbe2e062f1c0f184cd99fdd433e892a680a0077d3b5430d86ce1",
+      "bytes": 3964
+    },
+    {
+      "file": "photos/dotted test -dotted_1757854072.jpg",
+      "original_path": "OCR/test cases (2)/test cases/handwritten images/dotted test -dotted_1757854072.jpg",
+      "sha256": "77532ff4386611bafa1fb9005ac5ddf0f73be933fb290f37bcad78e845852bec",
+      "bytes": 73315
+    },
+    {
+      "file": "blank_templates/worksheet_dotted_1757854072.png",
+      "original_path": "OCR/test cases (2)/test cases/setup templates/worksheet_dotted_1757854072.png",
+      "sha256": "30d7c596065946051d1d40f398844dc4659a3a695c0c44196d20d627daa8c918",
+      "bytes": 262260
+    },
+    {
+      "file": "regions/dotted_1757854072.json",
+      "original_path": "OCR/Grading worksheet/Grading worksheet/data/dotted_templates/dotted_1757854072.json",
+      "sha256": "3550842decc9562b183cb8005d2382c7034ea1fc767f498410270f36796be0d1",
+      "bytes": 3000
+    },
+    {
+      "file": "photos/dotted test-dotted_1757574803.jpg",
+      "original_path": "OCR/test cases (2)/test cases/handwritten images/dotted test-dotted_1757574803.jpg",
+      "sha256": "b877a8eb2368b29134edd7a8316a88966402157870df1d8a0bb0b95755c9b503",
+      "bytes": 73388
+    },
+    {
+      "file": "blank_templates/worksheet_dotted_1757574803.png",
+      "original_path": "OCR/test cases (2)/test cases/setup templates/worksheet_dotted_1757574803.png",
+      "sha256": "343765d761382ec0adce3dd1d8b367b969db28670db49f19e5bee874be6eeded",
+      "bytes": 246343
+    },
+    {
+      "file": "regions/dotted_1757574803.json",
+      "original_path": "OCR/Grading worksheet/Grading worksheet/data/dotted_templates/dotted_1757574803.json",
+      "sha256": "284f9fa358d6b7f10a1f7db72e223d741108c06fe65cf0d8939c2bd1b85524e7",
+      "bytes": 3565
+    },
+    {
+      "file": "photos/blank line test-blank_1757572093.jpg",
+      "original_path": "OCR/test cases (2)/test cases/handwritten images/blank line test-blank_1757572093.jpg",
+      "sha256": "cd9b3c14802d9b11961cbdf54f64b7ad026293a4df2295758b713bd748540531",
+      "bytes": 51006
+    },
+    {
+      "file": "blank_templates/blank_1757572093.png",
+      "original_path": "OCR/test cases (2)/test cases/setup templates/blank_1757572093.png",
+      "sha256": "710d9622460ead649dca5bedc898e8b6cf3af8312c68a416e0dbc54692cf3bc0",
+      "bytes": 124157
+    },
+    {
+      "file": "regions/blank_1757572093.json",
+      "original_path": "OCR/Grading worksheet/Grading worksheet/data/blank_templates/blank_1757572093.json",
+      "sha256": "cf016787aa41ce7178f6b5f85c35a4e511a40a679d07f6b426e9aa2f7a131069",
+      "bytes": 1015
+    },
+    {
+      "file": "photos/blank line test -blank_1757855157.jpg",
+      "original_path": "OCR/test cases (2)/test cases/handwritten images/blank line test -blank_1757855157.jpg",
+      "sha256": "348ae5a2fa772d4f7dc3e925ea0ff350ea83c7af9616b2c476040f0679852cc2",
+      "bytes": 70068
+    },
+    {
+      "file": "blank_templates/blank_1757855157.png",
+      "original_path": "OCR/test cases (2)/test cases/setup templates/blank_1757855157.png",
+      "sha256": "21d2c728c56dcf0c5d1218b82cd83e4fa03a43625961d2d6d7530e99b65d1771",
+      "bytes": 238640
+    },
+    {
+      "file": "regions/blank_1757855157.json",
+      "original_path": "OCR/Grading worksheet/Grading worksheet/data/blank_templates/blank_1757855157.json",
+      "sha256": "b2cb96fed169c7f58140e2dfc6b5be2fe1cc4e5462e07a1382d4e83b0df96c87",
+      "bytes": 761
+    }
+  ]
+}

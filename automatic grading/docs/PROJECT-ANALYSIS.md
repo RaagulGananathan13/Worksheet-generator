@@ -1,6 +1,6 @@
 # Existing generator: architecture, file map and integration decision
 
-This review covers the first-party source/configuration files, supplied OCR experiment, and six sample PDFs. Dependency installations (`node_modules`), Git internals and binary model weights are classified as artifacts, not represented as hand-audited application source. Secrets are not reproduced. The generator and intern directories are unchanged.
+This historical review covers the first-party source/configuration files, supplied OCR experiment, and six sample PDFs. Dependency installations (`node_modules`), Git internals and binary model weights are classified as artifacts, not represented as hand-audited application source. Secrets are not reproduced. The generator was not modified by this review. The obsolete root OCR prototype was subsequently audited for removal; see the [retirement audit](LEGACY-OCR-AUDIT.md#retirement-audit-2026-09-23) for the preserved evaluation fixtures.
 
 ## How the current system actually works
 

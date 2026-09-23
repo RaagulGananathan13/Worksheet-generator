@@ -4,6 +4,35 @@ Inspected 2026-09-14. The original generator, `OCR/`, sample PDFs, and credentia
 were not modified or used to call external inference services. This report is
 about the delivered source, not a claim of production OCR accuracy.
 
+## Retirement audit (2026-09-23)
+
+The obsolete root `OCR/` directory is safe to remove after tracing imports, HTTP
+calls, startup scripts, package dependencies, assets, tests and container
+configuration. Neither the editor nor the classroom runtime depends on it. The current reader is
+`automatic grading/app/ocr.py`, with GLM-OCR and PaddleOCR-VL-1.5 stored under
+`automatic grading/data/models`; the classroom's Python environment is independent.
+
+One active development dependency was retained: `tools/evaluate_handwriting.py
+--photos` uses six photographs, six matching blank page images and six answer-region
+JSON files. These 18 files (38 labelled answers) now live in
+`tests/fixtures/handwriting_photos`, with original paths and byte-for-byte SHA-256
+fingerprints in its manifest. The evaluator uses that location and fails explicitly
+if a photo is missing. No legacy source, credentials or model weights were migrated.
+
+The file map below describes the obsolete source; Git history retains its tracked files.
+Retired TrOCR diagnostics are historical records, not supported runtime commands.
+
+Verification: all 140 Python tests passed with Python file opens and directory
+enumeration beneath root `OCR/` denied by an audit hook. This included loading,
+aligning and isolating all 38 photographed answers from the relocated fixtures.
+Both current model directories were checked outside the obsolete folder and
+their required files remain available. The original 18 fixture hashes match.
+
+Execution approval initially rejected recursive deletion. A subsequent workspace
+check confirmed that the root `OCR/` folder has been removed; its tracked deletions
+will be included in the next commit. No current runtime or supported evaluator
+requires it after the fixture migration.
+
 ## Integration decision
 
 The intern built a FastAPI prototype for marking uploaded worksheet images.
@@ -12,8 +41,8 @@ upload is cropped by those coordinates and each crop goes to OpenAI vision.
 The prototype has no pupil login, assignments, digital handwriting capture,
 autosave, reliable grading history, or teacher correction workflow.
 
-Reuse the idea of normalized answer regions and explicit teacher keys. Keep the
-old application as a reference; do not import it into the new runtime. Its stored
+Reuse the idea of normalized answer regions and explicit teacher keys. The old
+application was retained for reference and is not needed by the current runtime. Its stored
 templates belong to older screenshot layouts and cannot locate answers in newly
 generated branded PDFs. The new application binds regions to the imported PDF's
 SHA-256 and records isolated digital ink, which avoids camera alignment entirely.
@@ -136,8 +165,9 @@ handwriting must be evaluated before accepting automatic marks in live classes.
   worksheet (all GeniusBees pages share a header and footer), visible-area checks,
   removal of printing by comparison with the original page, and blank/faint detection.
 - **Idea, re-implemented:** normalized answer regions, as before.
-- **Data, read-only:** the photographed sheets and blank templates in
-  `OCR/test cases (2)` measure the paper pipeline in `tools/evaluate_handwriting.py`.
+- **Data, read-only:** the photographed sheets, blank templates and region records
+  now in `tests/fixtures/handwriting_photos` measure the paper pipeline in
+  `tools/evaluate_handwriting.py`.
 - **Not reused:** the paid OpenAI/RapidAPI/Grok adapters, colour-box detectors,
   substring and similarity scoring, EasyOCR weights and the prototype server.
 

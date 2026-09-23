@@ -1,6 +1,6 @@
 # GeniusBees online worksheets
 
-A separate student/teacher portal for the PDFs produced by the existing worksheet generator. Nothing in `frontend`, `backend`, `OCR` or the supplied PDFs needs to change. The integration boundary is the exported PDF, not the generator's internal DOM or its staff login. The portal shows the same GeniusBees logo and favicon as the generator.
+A separate student/teacher portal for the PDFs produced by the existing worksheet generator. Nothing in `frontend`, `backend` or the supplied PDFs needs to change. The integration boundary is the exported PDF, not the generator's internal DOM or its staff login. The portal shows the same GeniusBees logo and favicon as the generator. The former root `OCR/` prototype has been removed; its useful photo-evaluation fixtures are preserved under `tests/fixtures/handwriting_photos`.
 
 **First time testing?** Follow [Testing from start to finish](TESTING-FROM-START-TO-FINISH.md). It covers setup, both ways of answering (online and printed paper), marks, exports and troubleshooting.
 
@@ -46,6 +46,12 @@ For an iPad on the same private network, start with `run.py --host 0.0.0.0` and 
 
 ## Teacher workflow
 
+The worksheet uses the available screen space. Both students and teachers can use **Focus worksheet**, **Hide panel**, and **Hide navigation**, then restore each part from the same toolbar. Use **+ / −** to zoom and **Fit width** to fit the page width. The worksheet and side panel scroll independently; press Escape to leave focus mode.
+
+Typed answers scale with the worksheet. The supplied subtraction worksheet aligns digits by their units column; addition answer boxes remain centered. Teachers can choose **Typed answer alignment** for each answer area when preparing other worksheets: use **Right (align units)** for column arithmetic, or **Center** for answer boxes. Existing attempts retain their original rubric and alignment settings.
+
+After marking, each answer has a nearby tick or cross. Partial credit and answers awaiting teacher review have separate marks. Select a mark to open its feedback. These marks appear for students and teachers, including uploaded paper, and in downloaded result PDFs.
+
 1. Import a sample or upload a blank exported generator PDF. The original header/footer/page size stays in the background.
 2. Review every answer region and label. For a new layout, draw regions and enter the answer key. Automatic layout/key guessing is deliberately not trusted.
 3. Select `number`, exact accepted `text`, `choice`, or `manual`. Add accepted variants and points. Number tolerance is absolute and defaults to zero. Use manual marking for reasoning, drawings, tracing and method marks.
@@ -65,10 +71,11 @@ PDF processing uses PDFium/pypdfium2 and ReportLab; photo alignment uses OpenCV.
 
 ```powershell
 .\.venv\Scripts\python -m unittest discover -s tests -v
-node --test tests/ink.test.mjs tests/session.test.mjs
+node --test tests/ink.test.mjs tests/session.test.mjs tests/presentation.test.mjs
 node tools/browser_smoke.cjs
 node tools/student_retry_smoke.cjs
 node tools/paper_upload_smoke.cjs
+node tools/workspace_smoke.cjs
 .\.venv\Scripts\python tools/evaluate_handwriting.py --photos
 .\.venv\Scripts\python tools/evaluate_handwriting.py --demos --limit 30 --output artifacts/handwriting-evaluation-demos.json
 .\.venv\Scripts\python tools/preview_regions.py

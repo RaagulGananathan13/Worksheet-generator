@@ -1,5 +1,6 @@
 import { InkCanvas } from './ink.js';
 import { captureRequestIdentity, isCurrentRequestIdentity } from './session.js';
+import { typedAnswerLayout, questionMarkLayout, markLabels } from './presentation.js';
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -46,6 +47,7 @@ const state = {
   dirtyGeneration: 0, savedGeneration: 0, savePromise: null, saveTimer: null, localTimer: null,
   conflict: false, saveError: '', pollTimer: null, importTab: 'samples', navToken: 0,
   inkHistory: new Map(), submitting: false, retrying: false, activeInkSurface: null, authGeneration: 0,
+  workspace: { panelOpen: true, headerVisible: true, focus: false, zoom: 1 },
 };
 
 class APIError extends Error {
@@ -161,7 +163,7 @@ dialog.addEventListener('cancel', (event) => { event.preventDefault(); closeDial
 
 function header() {
   const teacher = state.user?.role === 'teacher';
-  return `<header class="topbar"><button class="brand" data-action="library" aria-label="GeniusBees classroom home"><img class="brand-logo" src="/static/brand/gb-logo.jpg" alt="GeniusBees" width="1000" height="312"><span class="brand-divider" aria-hidden="true"></span><span class="brand-text"><span class="brand-name">Classroom</span><span class="brand-sub">Worksheets &amp; marking</span></span></button>${state.user ? `<nav class="main-nav" aria-label="Main navigation"><button class="nav-btn ${['library', 'editor', 'attempt'].includes(state.view) ? 'active' : ''}" data-action="library">${teacher ? 'Worksheets' : 'My worksheets'}</button><button class="nav-btn ${state.view === 'results' ? 'active' : ''}" data-action="results">${teacher ? 'Student results' : 'My results'}</button></nav><div class="profile"><span class="avatar" aria-hidden="true">${E(state.user.name.slice(0, 2).toUpperCase())}</span><div class="profile-details"><div class="profile-name">${E(state.user.name)}</div><div class="profile-role">${E(state.user.role)}</div></div>${button('logout', icon('logout') + 'Sign out', 'ghost')}</div>` : '<span class="caption">A little practice. A lot of possibility.</span>'}</header>`;
+  return `<header class="topbar" id="classroom-header"><button class="brand" data-action="library" aria-label="GeniusBees classroom home"><img class="brand-logo" src="/static/brand/gb-logo.jpg" alt="GeniusBees" width="1000" height="312"><span class="brand-divider" aria-hidden="true"></span><span class="brand-text"><span class="brand-name">Classroom</span><span class="brand-sub">Worksheets &amp; marking</span></span></button>${state.user ? `<nav class="main-nav" aria-label="Main navigation"><button class="nav-btn ${['library', 'editor', 'attempt'].includes(state.view) ? 'active' : ''}" data-action="library">${teacher ? 'Worksheets' : 'My worksheets'}</button><button class="nav-btn ${state.view === 'results' ? 'active' : ''}" data-action="results">${teacher ? 'Student results' : 'My results'}</button></nav><div class="profile"><span class="avatar" aria-hidden="true">${E(state.user.name.slice(0, 2).toUpperCase())}</span><div class="profile-details"><div class="profile-name">${E(state.user.name)}</div><div class="profile-role">${E(state.user.role)}</div></div>${button('logout', icon('logout') + 'Sign out', 'ghost')}</div>` : '<span class="caption">A little practice. A lot of possibility.</span>'}</header>`;
 }
 
 function destroyInk() {
@@ -173,8 +175,85 @@ function destroyInk() {
 }
 
 function replacePage(content) {
+  const key = workspaceKey();
+  const previous = $('#main')?.dataset.workspaceKey === key ? {
+    top: $('#sheet-scroll')?.scrollTop || 0, left: $('#sheet-scroll')?.scrollLeft || 0,
+    panel: $('.side-panel')?.scrollTop || 0,
+  } : null;
   destroyInk();
   PAGE.innerHTML = header() + content;
+  applyWorkspaceView(false);
+  if (previous && $('#sheet-scroll')) {
+    $('#sheet-scroll').scrollTop = previous.top;
+    $('#sheet-scroll').scrollLeft = previous.left;
+    $('.side-panel').scrollTop = previous.panel;
+  }
+}
+
+function workspaceKey() {
+  return state.view === 'editor' ? `editor:${state.worksheet?.id}:${state.page}` : state.view === 'attempt' ? `attempt:${state.attempt?.id}:${state.page}` : '';
+}
+
+// Layout controls change the existing DOM rather than re-rendering forms. This
+// preserves unsaved teacher feedback, selection, focus and in-progress answers.
+function applyWorkspaceView(keepPlace = true) {
+  const main = $('#main.workbench');
+  const scroll = $('#sheet-scroll');
+  const page = $('#sheet-page');
+  const oldPage = page?.getBoundingClientRect();
+  const oldScroll = scroll?.getBoundingClientRect();
+  const anchor = keepPlace && oldPage?.width && oldScroll ? {
+    x: (oldScroll.left + scroll.clientWidth / 2 - oldPage.left) / oldPage.width,
+    y: (oldScroll.top + scroll.clientHeight / 2 - oldPage.top) / oldPage.height,
+  } : null;
+  const view = state.workspace;
+  document.body.classList.toggle('workspace-open', !!main);
+  document.body.classList.toggle('workspace-focused', !!main && view.focus);
+  document.body.classList.toggle('workspace-header-hidden', !!main && !view.headerVisible);
+  if (!main) return;
+  main.dataset.workspaceKey = workspaceKey();
+  main.classList.toggle('workspace-focus', view.focus);
+  main.classList.toggle('panel-collapsed', !view.panelOpen);
+  const panel = $('.side-panel', main);
+  const visible = view.panelOpen && !view.focus;
+  panel.hidden = !visible;
+  if (page) page.style.width = `${view.zoom * 100}%`;
+  for (const control of $$('[data-action="toggle-panel"]')) {
+    control.textContent = visible ? 'Hide panel' : 'Show panel';
+    control.setAttribute('aria-expanded', String(visible));
+  }
+  for (const control of $$('[data-action="toggle-focus"]')) {
+    control.textContent = view.focus ? 'Exit focus' : 'Focus worksheet';
+    control.setAttribute('aria-pressed', String(view.focus));
+  }
+  for (const control of $$('[data-action="toggle-header"]')) {
+    const shown = view.headerVisible && !view.focus;
+    control.textContent = shown ? 'Hide navigation' : 'Show navigation';
+    control.setAttribute('aria-expanded', String(shown));
+  }
+  if ($('#worksheet-zoom')) $('#worksheet-zoom').textContent = `${Math.round(view.zoom * 100)}%`;
+  if ($('[data-action="zoom-out"]')) $('[data-action="zoom-out"]').disabled = view.zoom <= 0.5;
+  if ($('[data-action="zoom-in"]')) $('[data-action="zoom-in"]').disabled = view.zoom >= 2.5;
+  if (anchor) {
+    const next = page.getBoundingClientRect();
+    const frame = scroll.getBoundingClientRect();
+    scroll.scrollLeft += next.left + anchor.x * next.width - frame.left - scroll.clientWidth / 2;
+    scroll.scrollTop += next.top + anchor.y * next.height - frame.top - scroll.clientHeight / 2;
+  }
+}
+
+function changeWorkspace(action) {
+  if (isStudentDraft()) finishActiveInk();
+  const view = state.workspace;
+  if (action === 'panel') {
+    if (view.focus) { view.focus = false; view.panelOpen = true; }
+    else view.panelOpen = !view.panelOpen;
+  } else if (action === 'focus') view.focus = !view.focus;
+  else if (action === 'header') {
+    if (view.focus) { view.focus = false; view.headerVisible = true; }
+    else view.headerVisible = !view.headerVisible;
+  } else view.zoom = action === 'fit' ? 1 : clamp(view.zoom + action, 0.5, 2.5);
+  applyWorkspaceView();
 }
 
 function setRoute(hash) { history.replaceState(null, '', `${location.pathname}${location.search}${hash ? `#${hash}` : ''}`); }
@@ -259,7 +338,8 @@ async function showImport(tab = 'samples') {
 function pageControls() {
   const document = state.view === 'editor' ? state.worksheet : state.attempt;
   const pages = document.pages || [];
-  return `<div class="sheet-controls"><div class="row">${button('page-prev', '‹', 'ghost compact', `aria-label="Previous page" ${state.page === 0 ? 'disabled' : ''}`)}<span>Page ${state.page + 1} of ${pages.length}</span>${button('page-next', '›', 'ghost compact', `aria-label="Next page" ${state.page >= pages.length - 1 ? 'disabled' : ''}`)}</div><span class="muted">${state.view === 'editor' ? 'Select an area to edit its marking key' : isPaperAttempt(document) ? 'Uploaded paper copy' : 'Scroll with a finger · Write with your pencil'}</span><a class="btn ghost compact" href="/api/worksheets/${encodeURIComponent(state.view === 'editor' ? document.id : document.worksheet_id)}/pdf" target="_blank" rel="noopener">Print / PDF ${icon('download')}</a></div>`;
+  const panelID = state.view === 'editor' ? 'editor-panel' : 'answer-panel';
+  return `<div class="sheet-controls"><div class="row">${button('page-prev', '‹', 'ghost compact', `aria-label="Previous page" ${state.page === 0 ? 'disabled' : ''}`)}<span>Page ${state.page + 1} of ${pages.length}</span>${button('page-next', '›', 'ghost compact', `aria-label="Next page" ${state.page >= pages.length - 1 ? 'disabled' : ''}`)}</div><div class="workspace-view-controls" role="group" aria-label="Worksheet view">${button('zoom-out', '−', 'ghost compact', 'aria-label="Zoom out"')}<output id="worksheet-zoom" aria-label="Worksheet zoom">100%</output>${button('zoom-in', '+', 'ghost compact', 'aria-label="Zoom in"')}${button('zoom-fit', 'Fit width', 'ghost compact')}${button('toggle-panel', 'Hide panel', 'secondary compact', `aria-controls="${panelID}" aria-expanded="true"`)}${button('toggle-header', 'Hide navigation', 'ghost compact', 'aria-controls="classroom-header" aria-expanded="true"')}${button('toggle-focus', 'Focus worksheet', 'secondary compact', 'aria-pressed="false"')}</div><a class="btn ghost compact" href="/api/worksheets/${encodeURIComponent(state.view === 'editor' ? document.id : document.worksheet_id)}/pdf" target="_blank" rel="noopener">Print / PDF ${icon('download')}</a></div>`;
 }
 
 function positionStyle(rect) { return `left:${rect.x * 100}%;top:${rect.y * 100}%;width:${rect.w * 100}%;height:${rect.h * 100}%`; }
@@ -271,7 +351,33 @@ function sheetHTML() {
   const page = document.pages[state.page];
   const paperPage = !teacher && isPaperAttempt(document);
   const background = paperPage ? `/api/attempts/${encodeURIComponent(document.id)}/paper/pages/${state.page}.png` : `/api/worksheets/${encodeURIComponent(worksheetID)}/pages/${state.page}.png`;
-  return `${pageControls()}<div class="sheet-surround" id="sheet-scroll"><div class="sheet-page" id="sheet-page" style="aspect-ratio:${page.width}/${page.height}"><img src="${background}" alt="${E(document.title)}, ${paperPage ? 'uploaded paper ' : ''}page ${state.page + 1}" draggable="false"><div class="sheet-overlay ${teacher && state.drawMode ? 'drawing' : ''}" id="sheet-overlay">${regionsHTML()}</div></div></div>`;
+  return `${pageControls()}<div class="sheet-surround" id="sheet-scroll" tabindex="0" role="region" aria-label="Scrollable worksheet. Use arrow keys to scroll."><div class="sheet-page" id="sheet-page" style="aspect-ratio:${page.width}/${page.height}"><img src="${background}" alt="${E(document.title)}, ${paperPage ? 'uploaded paper ' : ''}page ${state.page + 1}" draggable="false"><div class="sheet-overlay ${teacher && state.drawMode ? 'drawing' : ''}" id="sheet-overlay">${regionsHTML()}</div></div></div>`;
+}
+
+const textMeasure = document.createElement('canvas').getContext('2d');
+function typedAnswerHTML(question, text, page) {
+  const layout = typedAnswerLayout(question, text || '', page, (value, size) => {
+    textMeasure.font = `${size}px Arial`;
+    return textMeasure.measureText(value).width;
+  });
+  return `<svg class="typed-overlay" data-alignment="${layout.alignment}" viewBox="0 0 ${layout.width} ${layout.height}" preserveAspectRatio="none" role="img" aria-label="Typed answer: ${E(text || 'blank')}" ${text ? '' : 'hidden'}><text data-typed-text="${E(question.id)}" x="${layout.x}" text-anchor="${layout.anchor}" font-family="Arial, Helvetica, sans-serif" font-size="${layout.size}" font-weight="400" fill="#234e91" style="font-variant-numeric:tabular-nums">${layout.lines.map((line) => `<tspan x="${layout.x}" y="${line.y}">${E(line.value)}</tspan>`).join('')}</text></svg>`;
+}
+
+function updateTypedAnswer(id) {
+  const question = state.attempt.questions.find((item) => item.id === id);
+  const region = $$('[data-region]').find((item) => item.dataset.region === id);
+  const overlay = region && $('.typed-overlay', region);
+  if (overlay && question) overlay.outerHTML = typedAnswerHTML(question, state.attempt.answers[id]?.text, state.attempt.pages[question.page]);
+}
+
+function questionMarksHTML(doc) {
+  if (state.view === 'editor' || !['review', 'graded'].includes(doc.status)) return '';
+  return questionMarkLayout(doc.questions, doc.results || [], state.page, doc.pages[state.page]).map(({ question, result, rect, compact, fallback }) => {
+    const label = markLabels[result.status];
+    const detail = `${question.label}: ${label}${result.awarded == null ? ', waiting for teacher review' : `, ${fmt(result.awarded)} of ${fmt(result.max_points)} marks`}`;
+    const symbol = result.status === 'correct' ? '<path d="m3 9 3 3 7-8"/>' : result.status === 'incorrect' ? '<path d="m4 5 8 8m0-8-8 8"/>' : result.status === 'partial' ? '<path d="M3 9h10"/>' : '<circle cx="8" cy="9" r="5"/><path d="M8 6v4m0 2v.1"/>';
+    return `<button class="question-mark ${result.status} ${fallback ? 'mark-fallback' : ''}" data-action="select-question" data-id="${E(question.id)}" data-status="${result.status}" style="${positionStyle(rect)}" aria-label="${E(detail)}" title="${E(detail)}"><svg viewBox="0 0 ${compact ? 16 : 52} 18" aria-hidden="true"><g class="mark-symbol" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${symbol}</g>${compact ? '' : `<text class="mark-label" x="17" y="11.5" font-family="Arial, sans-serif" font-size="7.8" font-weight="700" fill="currentColor">${label}</text>`}</svg></button>`;
+  }).join('');
 }
 
 function regionsHTML() {
@@ -284,9 +390,9 @@ function regionsHTML() {
     const selected = state.selected === question.id;
     const answer = doc.answers?.[question.id] || {};
     const result = doc.results?.find((item) => item.question_id === question.id);
-    let inner = teacher ? `<span class="region-label">${E(questionLabel(question, index))}</span>${selected ? '<span class="resize-handle" data-handle="resize" aria-hidden="true"></span>' : ''}` : `<button class="region-open" data-action="select-question" data-id="${E(question.id)}" aria-label="Open answer ${index + 1}: ${E(question.label)}">${index + 1} ↗</button>${question.kind !== 'choice' && !paperMode ? `<canvas data-ink-id="${E(question.id)}" aria-label="Handwriting for ${E(question.label)}"></canvas><div class="typed-overlay" ${answer.text ? '' : 'hidden'}>${E(answer.text || '')}</div>` : ''}`;
+    let inner = teacher ? `<span class="region-label">${E(questionLabel(question, index))}</span>${selected ? '<span class="resize-handle" data-handle="resize" aria-hidden="true"></span>' : ''}` : `<button class="region-open" data-action="select-question" data-id="${E(question.id)}" aria-label="Open answer ${index + 1}: ${E(question.label)}">${index + 1} ↗</button>${question.kind !== 'choice' && !paperMode ? `<canvas data-ink-id="${E(question.id)}" aria-label="Handwriting for ${E(question.label)}"></canvas>${typedAnswerHTML(question, answer.text, doc.pages[question.page])}` : ''}`;
     return `<div class="answer-region ${teacher ? 'teacher' : ''} ${selected ? 'selected' : ''} ${result?.status || ''}" data-region="${E(question.id)}" style="${positionStyle(question.rect)}" ${teacher ? `tabindex="0" role="button" aria-label="Edit ${E(question.label)}"` : ''}>${inner}</div>${!teacher && !paperMode && question.kind === 'choice' ? (question.options || []).filter((option) => option.rect).map((option) => `<button class="choice-hotspot ${answer.text === option.value ? 'chosen' : ''}" style="${positionStyle(option.rect)}" data-action="choose" data-id="${E(question.id)}" data-value="${E(option.value)}" aria-label="${E(question.label)}: ${E(option.label)}" aria-pressed="${answer.text === option.value}" ${editable ? '' : 'disabled'}>${E(option.label)}</button>`).join('') : ''}`;
-  }).join('');
+  }).join('') + questionMarksHTML(doc);
 }
 
 async function openEditor(id, { skipGuard = false } = {}) {
@@ -316,7 +422,7 @@ function editorPanelHTML() {
   const worksheet = state.worksheet;
   const question = currentQuestion();
   const total = worksheet.questions.reduce((sum, item) => sum + number(item.points), 0);
-  return `<div class="panel-head"><h2>Marking key</h2><p>${worksheet.questions.length} answer areas · ${fmt(total)} marks in total</p></div><div class="panel-body"><div class="field"><label for="worksheet-title">Worksheet title</label><input id="worksheet-title" data-editor="title" value="${E(worksheet.title)}" maxlength="160"></div>${worksheet.notes ? `<div class="key-hint">${E(Array.isArray(worksheet.notes) ? worksheet.notes.join(' ') : worksheet.notes)}</div><div class="panel-separator"></div>` : ''}<div class="question-list" aria-label="Answer areas">${worksheet.questions.map((item, index) => `<button data-action="select-question" data-id="${E(item.id)}" class="${item.id === state.selected ? 'active' : ''}"><span>${E(questionLabel(item, index))}</span><span>${fmt(item.points)} pt</span></button>`).join('')}</div><div class="mb0">${button('add-default-question', 'Add area by coordinates', 'ghost compact')}</div>${question ? `<div class="form-section-label">Answer area ${worksheet.questions.indexOf(question) + 1}</div><div class="field"><label for="question-label">Question / instruction</label><input id="question-label" data-question="label" value="${E(question.label)}" maxlength="240"></div><div class="two-cols"><div class="field"><label for="question-kind">Answer type</label><select id="question-kind" data-question="kind">${[['number', 'Number'], ['text', 'Short text'], ['choice', 'Multiple choice'], ['manual', 'Drawing / teacher review']].map(([value, label]) => `<option value="${value}" ${question.kind === value ? 'selected' : ''}>${label}</option>`).join('')}</select></div><div class="field"><label for="question-points">Marks</label><input id="question-points" data-question="points" type="number" min="0.1" max="100" step="0.1" value="${question.points}"></div></div>${question.kind !== 'manual' ? `<div class="field"><label for="expected">Accepted ${question.kind === 'choice' ? 'option values' : 'answers'}</label><textarea id="expected" data-question="expected" rows="2" placeholder="One accepted answer per line">${E((question.expected || []).join('\n'))}</textarea><small>${question.kind === 'number' ? 'Numerical equality is used. Set a tolerance only when intended.' : 'One accepted answer per line. Answers are matched exactly after normalizing whitespace.'}</small></div>` : '<div class="manual-note">Students can draw, trace or write. This area always waits for a teacher to award marks.</div>'}${question.kind === 'number' ? `<div class="field"><label for="tolerance">Numeric tolerance</label><input id="tolerance" type="number" min="0" max="100" step="any" data-question="tolerance" value="${question.tolerance || 0}"></div>` : ''}${question.kind === 'text' ? `<label class="checkbox field"><input data-question="case_sensitive" type="checkbox" ${question.case_sensitive ? 'checked' : ''}>Match uppercase and lowercase exactly</label>` : ''}${question.kind === 'choice' ? `<div class="field"><label for="options">Choices</label><textarea id="options" data-question="options" rows="4" placeholder="value | label">${E((question.options || []).map((option) => `${option.value} | ${option.label}`).join('\n'))}</textarea><small>One “value | label” per line. Existing on-page choice positions are kept when the value stays the same. New choices appear as buttons in the answer pad.</small></div>` : ''}<details class="mt16"><summary class="small">Answer area position (%)</summary><div class="coord-grid mt16">${[['x', 'Left'], ['y', 'Top'], ['w', 'Width'], ['h', 'Height']].map(([key, label]) => `<div class="field"><label for="rect-${key}">${label}</label><input id="rect-${key}" data-rect="${key}" type="number" min="${['w', 'h'].includes(key) ? '0.5' : '0'}" max="100" step="0.1" value="${(question.rect[key] * 100).toFixed(1)}"></div>`).join('')}</div></details><div class="row mt16">${button('delete-question', icon('trash') + 'Delete area', 'danger compact')}</div>` : `<div class="empty" style="padding:25px 15px"><h3>Add your first answer area</h3><p class="mb0">Choose “Add answer area” and drag a box on the worksheet.</p></div>`}<div class="panel-separator"></div><label class="checkbox"><input id="keys-confirmed" type="checkbox" ${state.keysConfirmed ? 'checked' : ''}><span>I have checked every accepted answer, answer area and mark allocation.</span></label><p class="caption mt16 mb0">Publishing makes this worksheet available to your class. Attempts already started keep the marking key they began with.</p>${worksheet.published ? `<div class="mt16">${button('unpublish', 'Unpublish worksheet', 'ghost compact')}</div>` : ''}</div>`;
+  return `<div class="panel-head"><h2>Marking key</h2><p>${worksheet.questions.length} answer areas · ${fmt(total)} marks in total</p></div><div class="panel-body"><div class="field"><label for="worksheet-title">Worksheet title</label><input id="worksheet-title" data-editor="title" value="${E(worksheet.title)}" maxlength="160"></div>${worksheet.notes ? `<div class="key-hint">${E(Array.isArray(worksheet.notes) ? worksheet.notes.join(' ') : worksheet.notes)}</div><div class="panel-separator"></div>` : ''}<div class="question-list" aria-label="Answer areas">${worksheet.questions.map((item, index) => `<button data-action="select-question" data-id="${E(item.id)}" class="${item.id === state.selected ? 'active' : ''}"><span>${E(questionLabel(item, index))}</span><span>${fmt(item.points)} pt</span></button>`).join('')}</div><div class="mb0">${button('add-default-question', 'Add area by coordinates', 'ghost compact')}</div>${question ? `<div class="form-section-label">Answer area ${worksheet.questions.indexOf(question) + 1}</div><div class="field"><label for="question-label">Question / instruction</label><input id="question-label" data-question="label" value="${E(question.label)}" maxlength="240"></div><div class="two-cols"><div class="field"><label for="question-kind">Answer type</label><select id="question-kind" data-question="kind">${[['number', 'Number'], ['text', 'Short text'], ['choice', 'Multiple choice'], ['manual', 'Drawing / teacher review']].map(([value, label]) => `<option value="${value}" ${question.kind === value ? 'selected' : ''}>${label}</option>`).join('')}</select></div><div class="field"><label for="question-points">Marks</label><input id="question-points" data-question="points" type="number" min="0.1" max="100" step="0.1" value="${question.points}"></div></div>${question.kind !== 'manual' ? `<div class="field"><label for="expected">Accepted ${question.kind === 'choice' ? 'option values' : 'answers'}</label><textarea id="expected" data-question="expected" rows="2" placeholder="One accepted answer per line">${E((question.expected || []).join('\n'))}</textarea><small>${question.kind === 'number' ? 'Numerical equality is used. Set a tolerance only when intended.' : 'One accepted answer per line. Answers are matched exactly after normalizing whitespace.'}</small></div>` : '<div class="manual-note">Students can draw, trace or write. This area always waits for a teacher to award marks.</div>'}${question.kind === 'number' ? `<div class="field"><label for="tolerance">Numeric tolerance</label><input id="tolerance" type="number" min="0" max="100" step="any" data-question="tolerance" value="${question.tolerance || 0}"></div>` : ''}${question.kind === 'text' ? `<label class="checkbox field"><input data-question="case_sensitive" type="checkbox" ${question.case_sensitive ? 'checked' : ''}>Match uppercase and lowercase exactly</label>` : ''}${question.kind === 'choice' ? `<div class="field"><label for="options">Choices</label><textarea id="options" data-question="options" rows="4" placeholder="value | label">${E((question.options || []).map((option) => `${option.value} | ${option.label}`).join('\n'))}</textarea><small>One “value | label” per line. Existing on-page choice positions are kept when the value stays the same. New choices appear as buttons in the answer pad.</small></div>` : ''}${question.kind !== 'choice' ? `<div class="field mt16"><label for="answer-alignment">Typed answer alignment</label><select id="answer-alignment" data-question="answer_alignment">${[['left', 'Left'], ['center', 'Center'], ['right', 'Right (align units)']].map(([value, label]) => `<option value="${value}" ${(question.answer_alignment || 'center') === value ? 'selected' : ''}>${label}</option>`).join('')}</select><small>Use Right for column addition or subtraction, and Center for answer boxes. Text scales with the worksheet.</small></div>` : ''}<details class="mt16"><summary class="small">Answer area position (%)</summary><div class="coord-grid mt16">${[['x', 'Left'], ['y', 'Top'], ['w', 'Width'], ['h', 'Height']].map(([key, label]) => `<div class="field"><label for="rect-${key}">${label}</label><input id="rect-${key}" data-rect="${key}" type="number" min="${['w', 'h'].includes(key) ? '0.5' : '0'}" max="100" step="0.1" value="${(question.rect[key] * 100).toFixed(1)}"></div>`).join('')}</div></details><div class="row mt16">${button('delete-question', icon('trash') + 'Delete area', 'danger compact')}</div>` : `<div class="empty" style="padding:25px 15px"><h3>Add your first answer area</h3><p class="mb0">Choose “Add answer area” and drag a box on the worksheet.</p></div>`}<div class="panel-separator"></div><label class="checkbox"><input id="keys-confirmed" type="checkbox" ${state.keysConfirmed ? 'checked' : ''}><span>I have checked every accepted answer, answer area and mark allocation.</span></label><p class="caption mt16 mb0">Publishing makes this worksheet available to your class. Attempts already started keep the marking key they began with.</p>${worksheet.published ? `<div class="mt16">${button('unpublish', 'Unpublish worksheet', 'ghost compact')}</div>` : ''}</div>`;
 }
 
 function refreshEditorPanel() { $('#editor-panel').innerHTML = editorPanelHTML(); }
@@ -798,6 +904,8 @@ async function selectQuestion(id) {
   const doc = state.view === 'editor' ? state.worksheet : state.attempt;
   const question = doc.questions.find((item) => item.id === id);
   if (!question) return;
+  state.workspace.panelOpen = true;
+  state.workspace.focus = false;
   state.selected = id;
   if (state.view === 'editor') {
     if (state.page !== question.page) { state.page = question.page; renderEditor(); }
@@ -806,6 +914,15 @@ async function selectQuestion(id) {
     state.mode = state.attempt.answers[id]?.text ? 'type' : 'ink';
     if (state.page !== question.page) { state.page = question.page; renderAttempt(); }
     else { highlightRegion(); refreshAnswerPanel(); }
+  }
+  applyWorkspaceView();
+  const region = $$('[data-region]').find((element) => element.dataset.region === id);
+  const scroll = $('#sheet-scroll');
+  if (region && scroll) {
+    const box = region.getBoundingClientRect();
+    const frame = scroll.getBoundingClientRect();
+    if (box.top < frame.top + 30 || box.bottom > frame.bottom - 20) scroll.scrollTop += box.top - frame.top - scroll.clientHeight / 3;
+    if (box.left < frame.left || box.right > frame.right) scroll.scrollLeft += box.left - frame.left - scroll.clientWidth / 3;
   }
 }
 
@@ -820,8 +937,7 @@ async function setAnswerMode(mode) {
     markAnswerDirty();
   }
   state.mode = mode;
-  const region = $$('[data-region]').find((element) => element.dataset.region === state.selected);
-  if (region && $('.typed-overlay', region)) { $('.typed-overlay', region).textContent = ''; $('.typed-overlay', region).hidden = true; }
+  updateTypedAnswer(state.selected);
   state.ink.get(state.selected)?.configure({ readOnly: mode === 'type' });
   refreshAnswerPanel();
   if (mode === 'type') $('#typed-answer')?.focus();
@@ -1005,6 +1121,12 @@ async function signOut() {
 }
 
 const actions = {
+  'toggle-panel': () => changeWorkspace('panel'),
+  'toggle-focus': () => changeWorkspace('focus'),
+  'toggle-header': () => changeWorkspace('header'),
+  'zoom-in': () => changeWorkspace(0.25),
+  'zoom-out': () => changeWorkspace(-0.25),
+  'zoom-fit': () => changeWorkspace('fit'),
   'close-dialog': () => closeDialog(false),
   'confirm-dialog': () => closeDialog(true),
   'auth-login': () => authPage('login'),
@@ -1124,10 +1246,21 @@ document.addEventListener('click', async (event) => {
   const action = actions[element.dataset.action];
   if (!action) return;
   event.preventDefault();
-  element.disabled = true;
+  const layoutControl = ['toggle-focus', 'toggle-panel', 'toggle-header', 'zoom-in', 'zoom-out', 'zoom-fit'].includes(element.dataset.action);
+  // Synchronous view changes keep keyboard focus on the button being used.
+  if (!layoutControl) element.disabled = true;
   try { await action(element); }
   catch (error) { toast(error.message || 'Something went wrong. Please try again.', true); }
-  finally { if (element.isConnected) element.disabled = false; }
+  finally {
+    if (element.isConnected && !layoutControl) element.disabled = false;
+  }
+});
+
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && !dialog.open && state.workspace.focus) {
+    changeWorkspace('focus');
+    $('[data-action="toggle-focus"]')?.focus();
+  }
 });
 
 document.addEventListener('input', (event) => {
@@ -1143,8 +1276,7 @@ document.addEventListener('input', (event) => {
   }
   if (element.dataset.answer === 'text' && canEditAnswers()) {
     state.attempt.answers[state.selected] = { text: element.value, strokes: [] };
-    const region = $$('[data-region]').find((item) => item.dataset.region === state.selected);
-    if (region && $('.typed-overlay', region)) { $('.typed-overlay', region).textContent = element.value; $('.typed-overlay', region).hidden = !element.value; }
+    updateTypedAnswer(state.selected);
     state.ink.get(state.selected)?.configure({ readOnly: true });
     markAnswerDirty();
   }

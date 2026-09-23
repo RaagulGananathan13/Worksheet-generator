@@ -40,6 +40,7 @@ class PublicQuestion(StrictModel):
     page: int = Field(ge=0, le=9)
     rect: Rect
     kind: Literal["number", "text", "choice", "manual"]
+    answer_alignment: Literal["auto", "left", "center", "right"] = "auto"
     points: float = Field(gt=0, le=100)
     options: list[Option] = Field(default_factory=list, max_length=30)
 

@@ -46,7 +46,7 @@ Every example ran through the installed pipeline: paper photos were aligned to t
 
 "Review" is the safe outcome: the teacher sees the writing and decides. The simulated wrong key is a different accepted answer (the label plus one for numbers, another word for text), so a "marked wrong" count shows how often a clearly different answer was confirmed by both models. Median time includes the second model whenever a reading differed from the key, which happens for every wrong-key simulation; real worksheets need the second model only for answers that seem wrong.
 
-Sources: “photographed paper” is 38 answers on six phone photos of printed worksheets from `OCR/test cases (2)`; “private labelled answers” is 11 unambiguous mouse/trackpad answers saved in the local classroom database; “constructed digital ink” is the first 30 numeric answers of the synthetic demo fixtures. Reports: `artifacts/handwriting-evaluation-photos-and-saved-ink.json` and `artifacts/handwriting-evaluation-demos.json`.
+Sources: “photographed paper” is 38 answers on six phone photos of printed worksheets originally supplied in `OCR/test cases (2)`, now preserved in `tests/fixtures/handwriting_photos`; “private labelled answers” is 11 unambiguous mouse/trackpad answers saved in the local classroom database; “constructed digital ink” is the first 30 numeric answers of the synthetic demo fixtures. Reports: `artifacts/handwriting-evaluation-photos-and-saved-ink.json` and `artifacts/handwriting-evaluation-demos.json`.
 
 ## Known limits
 
@@ -65,7 +65,7 @@ Run inside `automatic grading` with the models installed:
 .\.venv\Scripts\python tools/evaluate_handwriting.py --demos --limit 30 --output artifacts\handwriting-evaluation-demos.json
 ```
 
-`--photos` needs the intern's photographed sheets in `../OCR/test cases (2)`. `--labels` takes a private JSON list of `{"image", "kind", "label"}`; the saved-classroom-ink set is kept under the ignored `artifacts` folder because it comes from the local classroom database. Use a teacher-labelled set of real pupils' answers, including incorrect ones, before relying on unattended marks.
+`--photos` uses the bundled `tests/fixtures/handwriting_photos` photographs, blank templates and region records. The former root `OCR/` folder is not required. Missing photographs fail explicitly instead of producing an empty evaluation. The fixture manifest records original SHA-256 fingerprints; these are development assets excluded from the production Docker image. `--labels` takes a private JSON list of `{"image", "kind", "label"}`; the saved-classroom-ink set is kept under the ignored `artifacts` folder because it comes from the local classroom database. Use a teacher-labelled set of real pupils' answers, including incorrect ones, before relying on unattended marks.
 
 ## History
 

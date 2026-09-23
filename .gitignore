@@ -1,90 +1,107 @@
-# ─── Secrets ──────────────────────────────────────────────────────────────
-# Credentials are never committed. Only *.env.example templates are tracked.
+# Commit source, lockfiles, requirements, .env.example templates, sample PDFs,
+# brand assets and test fixtures. Dependencies and private runtime data stay local.
+
+# Secrets and machine-specific environment settings
 .env
 .env.*
+*.env
+*.env.*
 !.env.example
-server/.env
-server/.env.*
-!server/.env.example
+!*.env.example
 *.pem
 *.key
-
-# ─── Logs ─────────────────────────────────────────────────────────────────
-logs
-*.log
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-pnpm-debug.log*
-lerna-debug.log*
-
-# ─── Node: frontend and backend (worksheet generator) ────────────────────
-node_modules/
-dist
-dist-ssr
+*.p12
+*.pfx
 *.local
+
+# Node dependencies, caches and generated builds (all applications)
+node_modules/
+.npm/
 .vite/
+.cache/
+dist/
+dist-ssr/
+build/
 coverage/
 
-# Backend data (user/worksheet JSON storage)
-backend/data/users.json
-backend/data/worksheets.json
-
-# ─── Python ───────────────────────────────────────────────────────────────
-__pycache__/
-*.py[cod]
+# Python environments, bytecode, build metadata and tooling caches
 .venv/
 venv/
+env/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
-*.egg-info/
+.tox/
+.nox/
 .coverage
+.coverage.*
 htmlcov/
 
-# ─── Databases (student and account records are never committed) ─────────
+# Private databases and their transaction files; keep SQL schema/migration source
+*.sqlite
+*.sqlite-*
 *.sqlite3
-*.sqlite3-journal
-*.sqlite3-wal
-*.sqlite3-shm
+*.sqlite3-*
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
 
-# ─── automatic grading: private runtime data and generated output ─────────
-# data/ holds student accounts, answers, uploaded paper photos, the SQLite
-# database and backups, plus several GB of downloaded handwriting models.
-# Keep it private and backed up; never commit it.
-automatic grading/data/
-automatic grading/artifacts/
-automatic grading/.env
-# Temporary folders created by the test suite
-.api-tests-*/
-.pdf-tests-*/
-.paper-tests-*/
-.paper-api-render-*/
-.paper-migration-*/
-.demo-api-tests-*/
-.retry-migration-*/
-.retry-report-tests-*/
-.diag-*/
+# Classroom accounts, answers, uploads, backups, model cache and generated reports
+/automatic grading/data/
+/automatic grading/artifacts/
 
-# ─── OCR/: earlier intern prototype (kept for reference) ─────────────────
-# Its .env contains provider keys that must be revoked, never committed.
-OCR/**/.env
-OCR/**/.venv/
-OCR/**/uploads/
-OCR/**/debug/
-OCR/**/temp/
-OCR/**/.idea/
-OCR/**/*.pth
+# Legacy editor storage and local uploads/temporary output
+/backend/data/
+/backend/uploads/
+/backend/temp/
+/backend/tmp/
 
-# ─── Editors and operating systems ───────────────────────────────────────
+# Downloaded OCR weights (also protect custom in-repository model locations)
+*.safetensors
+*.pth
+*.pt
+*.onnx
+*.onnx.data
+*.gguf
+*.download
+
+# Disposable classroom test directories, including leftovers after interruption
+/automatic grading/.api-tests-*/
+/automatic grading/.pdf-tests-*/
+/automatic grading/.paper-tests-*/
+/automatic grading/.paper-api-render-*/
+/automatic grading/.paper-migration-*/
+/automatic grading/.demo-api-tests-*/
+/automatic grading/.demo-test-*/
+/automatic grading/.retry-migration-*/
+/automatic grading/.retry-report-tests-*/
+/automatic grading/.diag-*/
+/automatic grading/tmp*/
+
+# Logs and temporary files
+logs/
+*.log
+*.pid
+*.pid.lock
+*.tmp
+*.temp
+*.swp
+*.swo
+*~
+
+# Personal editor settings and operating-system metadata
 .vscode/*
 !.vscode/extensions.json
-.idea
+.idea/
 .DS_Store
 Thumbs.db
 desktop.ini
 *.suo
+*.user
 *.ntvs*
 *.njsproj
-*.sln
-*.sw?

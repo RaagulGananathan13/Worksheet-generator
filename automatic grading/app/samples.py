@@ -46,6 +46,8 @@ def _presets():
 
     subtrahends = [12,90,37,58,26,69,47,78,39,84,48,27,65,54,87,34,76,59,86,43]
     qs = [question(f"subtract-{i+1}", f"92 − {n}", rect([115,338,562,798][i//5], [376,569,762,955,1148][i%5], 104, 62), 92-n) for i,n in enumerate(subtrahends)]
+    for item in qs:
+        item["answer_alignment"] = "right"
     presets["35879581.pdf"] = {"title": "Subtract from 92", "questions": qs, "notes": common + "20 exact numeric answers, 1 mark each."}
 
     qs = []

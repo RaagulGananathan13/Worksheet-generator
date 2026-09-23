@@ -8,7 +8,7 @@ marks from teacher review and counts the two unsafe outcomes: a right answer
 marked wrong, and a wrong answer marked right.
 
 Sources (all optional; at least one is needed):
-  --photos     photographed printed worksheets in ../OCR/test cases (2), aligned
+  --photos     photographed worksheets in tests/fixtures/handwriting_photos, aligned
                to their blank templates with the printing removed
   --demos      constructed digital-ink fixtures in ../sample-worksheets
   --labels F   a private JSON list of {"image": "path.png", "kind": "number"|"text", "label": "..."}
@@ -34,8 +34,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from app import grading, ocr, paper
 
-LEGACY = ROOT.parent / "OCR" / "Grading worksheet" / "Grading worksheet" / "data"
-CASES = ROOT.parent / "OCR" / "test cases (2)" / "test cases"
+PHOTO_FIXTURES = ROOT / "tests" / "fixtures" / "handwriting_photos"
 DEMOS = ROOT.parent / "sample-worksheets" / "student-written-demos"
 # Visual transcriptions of the photographed sheets, checked by eye; used only after recognition.
 PHOTO_LABELS = [
@@ -68,23 +67,21 @@ def classify(student_correct: bool, status: str) -> str:
     return "auto-wrong" if status == "incorrect" else "UNSAFE wrong marked right"
 
 
-def _legacy_regions(template_id: str):
-    """Answer rectangles (page-relative) from the prototype's saved templates."""
+def _photo_regions(template_id: str):
+    """Answer rectangles from preserved, unmodified evaluation templates."""
     from PIL import Image
 
+    data = json.loads((PHOTO_FIXTURES / "regions" / f"{template_id}.json").read_text(encoding="utf-8"))
     if template_id.startswith("tpl_"):
-        data = json.loads((LEGACY / "answer_templates" / f"{template_id}.json").read_text(encoding="utf-8"))
         regions = [{"x": q["relative_position"]["x"], "y": q["relative_position"]["y"],
                     "w": q["relative_position"]["width"], "h": q["relative_position"]["height"]} for q in data["questions"]]
-        return regions, CASES / "setup templates" / f"worksheet_{template_id}.png"
+        return regions, PHOTO_FIXTURES / "blank_templates" / f"worksheet_{template_id}.png"
     if template_id.startswith("dotted_"):
-        data = json.loads((LEGACY / "dotted_templates" / f"{template_id}.json").read_text(encoding="utf-8"))
         width, height = data["image_dimensions"]["width"], data["image_dimensions"]["height"]
         regions = [{"x": q["position"]["x"] / width, "y": (q["position"]["y"] - 70) / height,
                     "w": (q["position"]["x2"] - q["position"]["x"]) / width, "h": 90 / height} for q in data["questions"]]
-        return regions, CASES / "setup templates" / f"worksheet_{template_id}.png"
-    data = json.loads((LEGACY / "blank_templates" / f"{template_id}.json").read_text(encoding="utf-8"))
-    template = CASES / "setup templates" / f"{template_id}.png"
+        return regions, PHOTO_FIXTURES / "blank_templates" / f"worksheet_{template_id}.png"
+    template = PHOTO_FIXTURES / "blank_templates" / f"{template_id}.png"
     with Image.open(template) as image:
         width, height = image.size
     regions = [{"x": line["x"] / width, "y": (line["y"] - 75) / height, "w": line["width"] / width, "h": 85 / height}
@@ -96,10 +93,10 @@ def photo_examples():
     import cv2
 
     for photo_name, template_id, labels in PHOTO_LABELS:
-        photo_path = CASES / "handwritten images" / photo_name
+        photo_path = PHOTO_FIXTURES / "photos" / photo_name
         if not photo_path.is_file():
-            continue
-        regions, template = _legacy_regions(template_id)
+            raise FileNotFoundError(f"Photo evaluation fixture is missing: {photo_path}. Restore tests/fixtures/handwriting_photos.")
+        regions, template = _photo_regions(template_id)
         reference = paper.load_gray(template)
         scale = 1584 / max(reference.shape)
         reference = cv2.resize(reference, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)

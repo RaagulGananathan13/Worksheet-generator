@@ -37,6 +37,7 @@ class Question(StrictModel):
     tolerance: float = Field(default=0, ge=0, le=100)
     case_sensitive: bool = False
     options: list[Option] = Field(default_factory=list, max_length=30)
+    answer_alignment: Literal["auto", "left", "center", "right"] = "auto"
 
     @field_validator("expected")
     @classmethod
