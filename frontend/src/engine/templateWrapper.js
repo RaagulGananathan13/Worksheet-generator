@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Template Wrapper Engine
  * Wraps user-uploaded worksheet HTML content inside the
  * GeniusBees template (header + body + footer).
@@ -347,7 +347,7 @@ export function buildScaleToFitScript() {
   return `
 <script id="ws-scale-to-fit">
 (function(){
-  var LETTER_H = 1054; // 279mm at 96dpi
+  var LETTER_H = 1056; // Exact px matching the 816×1056px viewport used in PDF generation
 
   function scaleToFit(){
     var page = document.querySelector('.ws-page') || document.querySelector('.page');
