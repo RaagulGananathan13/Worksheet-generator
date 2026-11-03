@@ -1,4 +1,4 @@
-import puppeteer from 'puppeteer';
+﻿import puppeteer from 'puppeteer';
 import { readFileSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
@@ -152,7 +152,7 @@ export async function generatePDFFromHTML(html) {
     // ── Step 2: Set viewport to exact Letter dimensions (matches frontend iframe width:216mm) ──
     await page.setViewport({
       width: 816,   // 216mm at 96dpi
-      height: 1054, // 279mm at 96dpi
+      height: 1056, // Exact px matching ws-pdf-base page height
       deviceScaleFactor: 1,
     });
 
@@ -245,12 +245,12 @@ export async function generatePDFFromHTML(html) {
       baseStyle.innerHTML = `
         *, *::before, *::after { box-sizing: border-box; }
         html {
-          width: 216mm; height: 279mm;
+          width: 816px; height: 1056px;
           margin: 0; padding: 0;
           overflow: hidden;
         }
         body {
-          width: 216mm; height: 279mm;
+          width: 816px; height: 1056px;
           margin: 0; padding: 0;
           background: white;
           -webkit-print-color-adjust: exact;
@@ -259,10 +259,10 @@ export async function generatePDFFromHTML(html) {
         }
         /* Flex column layout — pins footer to bottom */
         .ws-page, .page {
-          width: 216mm !important;
-          height: 279mm !important;
+          width: 816px !important;
+          height: 1056px !important;
           min-height: 0 !important;
-          max-height: 279mm !important;
+          max-height: 1056px !important;
           margin: 0 !important;
           padding: 0 !important;
           box-shadow: none !important;
@@ -333,7 +333,7 @@ export async function generatePDFFromHTML(html) {
       void pageEl.offsetHeight;
 
       const naturalHeight = pageEl.scrollHeight;
-      const LETTER_HEIGHT_PX = 279 * (96 / 25.4); // ≈ 1053.54px
+      const LETTER_HEIGHT_PX = 1056; // Exact px matching viewport and ws-pdf-base page height
 
       // --- CRITICAL: Remove temporary inline styles so CSS rules take over ---
       pageEl.style.removeProperty('height');
@@ -346,57 +346,30 @@ export async function generatePDFFromHTML(html) {
         scaleFactor = Math.max(LETTER_HEIGHT_PX / naturalHeight, 0.5);
       }
 
-      // --- Inject scale-to-fit CSS using transform (NOT zoom) ---
-      // transform:scale is spec-compliant and Puppeteer renders it identically
-      // to the screen preview, unlike the non-standard zoom property.
+      // --- Inject scale-to-fit CSS using zoom (matches preview iframe exactly) ---
+      // CRITICAL FIX: Use CSS zoom (same as buildScaleToFitScript in templateWrapper.js)
+      // so position:relative left/top offsets from drag-to-move scale identically
+      // in both the preview and the PDF. transform:scale only scales the visual paint
+      // but leaves layout-box sizes intact, causing dragged elements to misalign.
       if (scaleFactor < 1) {
         const scaleStyle = document.createElement('style');
         scaleStyle.id = 'ws-pdf-scale';
         scaleStyle.innerHTML = `
           .ws-page, .page {
-            /* Use transform:scale for content shrinking — keeps all child
-               positions proportional (images, footer, copyright all stay put) */
-            transform: scale(${scaleFactor}) !important;
-            transform-origin: top left !important;
-            /* Expand the layout box so scaled content fills the Letter page */
-            width: ${216 / scaleFactor}mm !important;
-            height: ${279 / scaleFactor}mm !important;
-            max-height: ${279 / scaleFactor}mm !important;
-            /* Flex must stay for footer pinning */
-            display: flex !important;
-            flex-direction: column !important;
-            overflow: hidden !important;
+            /* zoom shrinks layout box - position:relative offsets scale proportionally,
+               matching the preview iframe zoom-based scaling exactly */
+            zoom: ${scaleFactor} !important;
+            width: 816px !important;
+            min-height: ${Math.round(1056 / scaleFactor)}px !important;
+            overflow: visible !important;
           }
           .ws-body, .body {
-            flex: 1 1 auto !important;
-            min-height: 0 !important;
-            overflow: hidden !important;
-          }
-          .ws-footer, .footer {
-            flex-shrink: 0 !important;
-            width: 100% !important;
-            text-align: center !important;
-            padding: 0 12mm 15px 12mm !important;
-            margin-top: auto !important;
-            color: #111 !important;
-          }
-          .ws-footer-copyright, .footer-copyright {
-            display: none !important;
-          }
-          .ws-footer-info, .footer-info {
-            font-size: 9pt !important;
-            display: flex !important;
-            justify-content: space-between !important;
-            width: 100% !important;
-            align-items: center !important;
-            font-weight: 400 !important;
-          }
-          .ws-footer-info span, .footer-info span {
-            white-space: nowrap !important;
+            overflow: visible !important;
           }
         `;
         document.head.appendChild(scaleStyle);
       }
+
     });
 
     // ── Step 6: Generate PDF ──
