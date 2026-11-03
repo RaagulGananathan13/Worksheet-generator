@@ -1,4 +1,4 @@
-import { useRef, useCallback, useEffect, useMemo, useState } from 'react';
+﻿import { useRef, useCallback, useEffect, useMemo, useState } from 'react';
 import useWorksheetStore from '../../store/worksheetStore';
 import { buildScaleToFitScript } from '../../engine/templateWrapper';
 
@@ -9,7 +9,7 @@ export default function Canvas({ containerRef }) {
   const canvasRef = useRef(null);
   const iframeRef = useRef(null);
   const [isPanning, setIsPanning] = useState(false);
-  const [iframeHeight, setIframeHeight] = useState(1054);
+  const [iframeHeight, setIframeHeight] = useState(1056);
   const panStartRef = useRef({ x: 0, y: 0 });
 
   const originalHTML = useWorksheetStore((s) => s.originalHTML);
@@ -37,7 +37,7 @@ export default function Canvas({ containerRef }) {
 
   // Reset iframe height when content changes (new worksheet loaded or reload)
   useEffect(() => {
-    setIframeHeight(1054);
+    setIframeHeight(1056);
   }, [reloadCounter, originalHTML]);
 
   // Listen for messages from the iframe
@@ -380,8 +380,20 @@ img[data-ws-id].ws-selected { outline: 2px solid rgba(234,88,12,0.8) !important;
 
     var startX=e.clientX, startY=e.clientY;
     var moved=false;
-    var dragStartLeft=parseFloat(el.style.left)||0;
-    var dragStartTop=parseFloat(el.style.top)||0;
+    // FIX: Capture initial element rect and container rect BEFORE drag starts
+    // so we can switch to position:absolute (container-relative) coordinates.
+    // position:relative left/top offsets behave differently under zoom vs transform:scale,
+    // causing PDF vs preview misalignment. position:absolute offsets are stable across both.
+    var elRect = el.getBoundingClientRect();
+    var container = el.closest('.ws-body-content') || el.closest('.body-content') || el.parentElement;
+    var containerRect = container ? container.getBoundingClientRect() : {left:0, top:0};
+    // If already absolute, start from current left/top; otherwise compute from rect
+    var initLeft = el.style.position === 'absolute'
+      ? (parseFloat(el.style.left) || 0)
+      : (elRect.left - containerRect.left);
+    var initTop  = el.style.position === 'absolute'
+      ? (parseFloat(el.style.top)  || 0)
+      : (elRect.top  - containerRect.top);
 
     function onMove(ev){
       var dx=ev.clientX-startX, dy=ev.clientY-startY;
@@ -396,9 +408,11 @@ img[data-ws-id].ws-selected { outline: 2px solid rgba(234,88,12,0.8) !important;
           selEl=el;
           el.classList.add('ws-selected');
         }
-        el.style.position='relative';
-        el.style.left=(dragStartLeft+dx)+'px';
-        el.style.top=(dragStartTop+dy)+'px';
+        // Use absolute positioning anchored to the body-content container.
+        // This keeps offsets stable under both CSS zoom and transform:scale.
+        el.style.position='absolute';
+        el.style.left=(initLeft+dx)+'px';
+        el.style.top=(initTop+dy)+'px';
       }
     }
 
