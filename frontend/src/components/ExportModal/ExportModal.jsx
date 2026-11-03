@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+﻿import { useCallback, useMemo, useState } from 'react';
 import { X, Download, FileCode, Printer, FileText, FolderOpen, Loader2, CheckCircle2 } from 'lucide-react';
 import useWorksheetStore from '../../store/worksheetStore';
 import useAuthStore from '../../store/authStore';
@@ -150,6 +150,10 @@ ${bodyContent}
   const handleExportPDF = useCallback(async () => {
     setIsGeneratingPDF(true);
     try {
+      // FIX: Send the cleaned print document so the PDF backend receives the same
+      // layout the preview shows. buildPrintDocument() strips editor artifacts and
+      // injects ws-export-fix CSS — prevents @page conflicts and ensures parity.
+      const printHTML = buildPrintDocument();
       const response = await fetch('/api/worksheets/generate-pdf', {
         method: 'POST',
         headers: {
@@ -157,7 +161,7 @@ ${bodyContent}
           Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
-          html: currentHTML,
+          html: printHTML,
           fileName: fileName || 'worksheet',
         }),
       });
@@ -182,7 +186,7 @@ ${bodyContent}
     } finally {
       setIsGeneratingPDF(false);
     }
-  }, [currentHTML, fileName, token, setShowExportModal]);
+  }, [buildPrintDocument, fileName, token, setShowExportModal]);
 
   // ── BROWSER PRINT: Uses system print dialog with Letter CSS hints ──
   const handlePrint = useCallback(() => {
