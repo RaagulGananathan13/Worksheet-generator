@@ -194,3 +194,95 @@ export function fitWorksheetToPage(options, targetDocument) {
   result.height = page ? page.getBoundingClientRect().height : 0;
   return result;
 }
+
+/**
+ * CSS that locks the template page to exactly one Letter sheet for PDF export and
+ * printing: header on top, body filling the middle (clipping anything that runs past
+ * the footer), footer pinned to the bottom.
+ *
+ * Selectors are anchored to the template structure (.ws-page > …) so they never touch
+ * pasted content that uses class names such as "page", "header", "body" or "footer".
+ *
+ * @param {{includePageRule?: boolean}} [options] includePageRule adds an @page rule
+ *   (browser printing). Puppeteer sets the paper size itself, so the PDF export omits it.
+ */
+export function buildExportFrameCSS(options) {
+  const includePageRule = Boolean(options && options.includePageRule);
+  return `
+${includePageRule ? '@page { size: 216mm 279mm; margin: 0; }' : ''}
+*, *::before, *::after { box-sizing: border-box; }
+html {
+  width: 216mm; height: 279mm;
+  margin: 0; padding: 0;
+  overflow: hidden;
+}
+body {
+  width: 216mm; height: 279mm;
+  margin: 0; padding: 0;
+  background: white;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+  overflow: hidden;
+}
+/* Flex column layout pins the footer to the bottom of the sheet */
+body > .ws-page {
+  width: 216mm !important;
+  height: 279mm !important;
+  min-height: 0 !important;
+  max-height: 279mm !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  box-shadow: none !important;
+  border: none !important;
+  display: flex !important;
+  flex-direction: column !important;
+  overflow: hidden !important;
+  position: relative !important;
+}
+.ws-page > .ws-header {
+  flex-shrink: 0 !important;
+}
+.ws-page > .ws-body {
+  flex: 1 1 auto !important;
+  min-height: 0 !important;
+  overflow: hidden !important;
+}
+.ws-page > .ws-footer {
+  flex-shrink: 0 !important;
+  width: 100% !important;
+  text-align: center !important;
+  padding: 0 12mm 15px 12mm !important;
+  margin-top: auto !important;
+  color: #111 !important;
+  box-sizing: border-box !important;
+}
+/* Hidden, as in the preview: the vertical sidebar carries the copyright */
+.ws-page > .ws-footer .ws-footer-copyright {
+  display: none !important;
+}
+.ws-page > .ws-footer .ws-footer-info {
+  font-size: 9pt !important;
+  display: flex !important;
+  justify-content: space-between !important;
+  width: 100% !important;
+  align-items: center !important;
+  font-weight: 400 !important;
+}
+.ws-page > .ws-footer .ws-footer-info span {
+  white-space: nowrap !important;
+}
+.ws-page > .ws-vertical-copyright {
+  position: absolute !important;
+  left: -193px !important;
+  width: 400px !important;
+  top: 50% !important;
+  text-align: center !important;
+  transform: translateY(-50%) rotate(90deg) !important;
+  font-size: 7pt !important;
+  font-weight: 400 !important;
+  color: #111 !important;
+  pointer-events: none !important;
+  white-space: nowrap !important;
+}
+`;
+}

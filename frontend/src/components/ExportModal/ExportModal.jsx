@@ -2,6 +2,12 @@ import { useCallback, useMemo, useState } from 'react';
 import { X, Download, FileCode, Printer, FileText, FolderOpen, Loader2, CheckCircle2 } from 'lucide-react';
 import useWorksheetStore from '../../store/worksheetStore';
 import useAuthStore from '../../store/authStore';
+import {
+  buildExportFrameCSS,
+  fitWorksheetToPage,
+  MIN_CONTENT_SCALE,
+  PRINT_PAGE_HEIGHT_PX,
+} from '../../engine/pageFit';
 
 export default function ExportModal() {
   const originalHTML = useWorksheetStore((s) => s.originalHTML);
@@ -59,85 +65,8 @@ ${fontLinks.join('\n')}
 ${styles.join('\n')}
 </style>
 <style id="ws-export-fix">
-/* ═══ EXPORT ENGINE: Exact Letter single-page layout ═══ */
-*, *::before, *::after { box-sizing: border-box; }
-@page { size: 216mm 279mm; margin: 0; }
-html {
-  width: 216mm;
-  height: 279mm;
-  margin: 0; padding: 0;
-  overflow: hidden;
-}
-body {
-  width: 216mm;
-  height: 279mm;
-  margin: 0; padding: 0;
-  background: white;
-  -webkit-print-color-adjust: exact;
-  print-color-adjust: exact;
-  overflow: hidden;
-}
-/* Flex column layout — pins footer to bottom (must match preview) */
-.ws-page, .page {
-  width: 216mm !important;
-  height: 279mm !important;
-  min-height: 0 !important;
-  max-height: 279mm !important;
-  margin: 0 !important;
-  padding: 0 !important;
-  box-shadow: none !important;
-  border: none !important;
-  display: flex !important;
-  flex-direction: column !important;
-  overflow: hidden !important;
-  position: relative !important;
-}
-.ws-header, .header {
-  flex-shrink: 0 !important;
-}
-.ws-body, .body {
-  flex: 1 1 auto !important;
-  min-height: 0 !important;
-  overflow: hidden !important;
-}
-.ws-footer, .footer {
-  flex-shrink: 0 !important;
-  width: 100% !important;
-  text-align: center !important;
-  padding: 0 12mm 15px 12mm !important;
-  margin-top: auto !important;
-  color: #111 !important;
-  box-sizing: border-box !important;
-}
-/* Keep hidden — matches preview (vertical sidebar handles copyright) */
-.ws-footer-copyright, .footer-copyright {
-  display: none !important;
-}
-/* Keep space-between — matches preview layout */
-.ws-footer-info, .footer-info {
-  font-size: 9pt !important;
-  display: flex !important;
-  justify-content: space-between !important;
-  width: 100% !important;
-  align-items: center !important;
-  font-weight: 400 !important;
-}
-.ws-footer-info span, .footer-info span {
-  white-space: nowrap !important;
-}
-.ws-vertical-copyright, .vertical-copyright {
-  position: absolute !important;
-  left: -193px !important;
-  width: 400px !important;
-  top: 50% !important;
-  text-align: center !important;
-  transform: translateY(-50%) rotate(90deg) !important;
-  font-size: 7pt !important;
-  font-weight: 400 !important;
-  color: #111 !important;
-  pointer-events: none !important;
-  white-space: nowrap !important;
-}
+/* ═══ EXPORT ENGINE: Exact Letter single-page layout (shared with the PDF export) ═══ */
+${buildExportFrameCSS({ includePageRule: true })}
 </style>
 </head>
 <body>
@@ -202,7 +131,19 @@ ${bodyContent}
     const triggerPrint = () => {
       if (printed) return;
       printed = true;
-      setTimeout(() => {
+      const frameDoc = printFrame.contentDocument;
+      const fontsReady = frameDoc?.fonts?.ready ?? Promise.resolve();
+      fontsReady.catch(() => {}).then(() => setTimeout(() => {
+        // Same fit as the editor preview and the PDF: only the content is zoomed out
+        try {
+          fitWorksheetToPage({
+            pageHeight: PRINT_PAGE_HEIGHT_PX,
+            minScale: MIN_CONTENT_SCALE,
+            styleId: 'ws-print-scale',
+          }, frameDoc);
+        } catch (e) {
+          console.error('Fit to page failed:', e);
+        }
         try {
           printFrame.contentWindow.focus();
           printFrame.contentWindow.print();
@@ -212,7 +153,7 @@ ${bodyContent}
         setTimeout(() => {
           try { document.body.removeChild(printFrame); } catch (e) {}
         }, 5000);
-      }, 600);
+      }, 600));
     };
 
     printFrame.onload = triggerPrint;

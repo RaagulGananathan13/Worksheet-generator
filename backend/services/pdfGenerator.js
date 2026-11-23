@@ -2,6 +2,13 @@ import puppeteer from 'puppeteer';
 import { readFileSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
+// Same page-fit code the editor preview runs, so the PDF matches what the user saw.
+import {
+  fitWorksheetToPage,
+  buildExportFrameCSS,
+  PRINT_PAGE_HEIGHT_PX,
+  MIN_CONTENT_SCALE,
+} from '../../frontend/src/engine/pageFit.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -43,12 +50,11 @@ function getBase64Image(fileName, mimeType) {
 
 /**
  * Convert an HTML string to a PDF buffer.
- * Mirrors the frontend ExportModal's dynamic scale-to-fit logic exactly:
  *   1. Set viewport to Letter width (216mm ≈ 816px at 96dpi)
- *   2. Inject base Letter export CSS (same as frontend ws-export-fix)
- *   3. Measure natural content height
- *   4. Calculate zoom scale factor if content overflows Letter
- *   5. Inject scale CSS and generate PDF
+ *   2. Inject the Letter page-frame CSS shared with browser printing
+ *   3. Fit the worksheet content between the header and footer with the same
+ *      fitWorksheetToPage() the editor preview uses (header and footer never scale)
+ *   4. Generate the PDF
  *
  * @param {string} html - Full HTML document string
  * @returns {Promise<Buffer>} PDF as a Buffer
@@ -209,7 +215,7 @@ export async function generatePDFFromHTML(html) {
     // ── Step 5: Strip @page CSS rules + inject base Letter layout CSS ──
     // Puppeteer's format:'Letter' with preferCSSPageSize:false is the sole authority
     // on page size. Remove any @page rules that could conflict.
-    await page.evaluate(() => {
+    await page.evaluate((frameCss) => {
       // Remove @page rules from all stylesheets to prevent conflicts
       for (const sheet of document.styleSheets) {
         try {
@@ -235,168 +241,18 @@ export async function generatePDFFromHTML(html) {
         } catch (e) { /* cross-origin — ignore */ }
       }
 
-      // Find the page container (supports both new .ws-page and old .page class)
-      const pageEl = document.querySelector('.ws-page') || document.querySelector('.page');
-      if (!pageEl) return;
-
-      // --- Inject base Letter layout CSS (no @page — Puppeteer API handles page size) ---
+      // --- Lock the template page to one Letter sheet (no @page — Puppeteer sets the size) ---
       const baseStyle = document.createElement('style');
       baseStyle.id = 'ws-pdf-base';
-      baseStyle.innerHTML = `
-        *, *::before, *::after { box-sizing: border-box; }
-        html {
-          width: 216mm; height: 279mm;
-          margin: 0; padding: 0;
-          overflow: hidden;
-        }
-        body {
-          width: 216mm; height: 279mm;
-          margin: 0; padding: 0;
-          background: white;
-          -webkit-print-color-adjust: exact;
-          print-color-adjust: exact;
-          overflow: hidden;
-        }
-        /* Flex column layout — pins footer to bottom */
-        .ws-page, .page {
-          width: 216mm !important;
-          height: 279mm !important;
-          min-height: 0 !important;
-          max-height: 279mm !important;
-          margin: 0 !important;
-          padding: 0 !important;
-          box-shadow: none !important;
-          border: none !important;
-          display: flex !important;
-          flex-direction: column !important;
-          overflow: hidden !important;
-          position: relative !important;
-        }
-        .ws-header, .header {
-          flex-shrink: 0 !important;
-        }
-        .ws-body, .body {
-          flex: 1 1 auto !important;
-          min-height: 0 !important;
-          overflow: hidden !important;
-        }
-        .ws-footer, .footer {
-          flex-shrink: 0 !important;
-          width: 100% !important;
-          text-align: center !important;
-          padding: 0 12mm 15px 12mm !important;
-          margin-top: auto !important;
-          color: #111 !important;
-          box-sizing: border-box !important;
-        }
-        .ws-footer-copyright, .footer-copyright {
-          display: none !important;
-        }
-        .ws-footer-info, .footer-info {
-          font-size: 9pt !important;
-          display: flex !important;
-          justify-content: space-between !important;
-          width: 100% !important;
-          align-items: center !important;
-          font-weight: 400 !important;
-        }
-        .ws-footer-info span, .footer-info span {
-          white-space: nowrap !important;
-        }
-        .ws-vertical-copyright, .vertical-copyright {
-          position: absolute !important;
-          left: -193px !important;
-          width: 400px !important;
-          top: 50% !important;
-          text-align: center !important;
-          transform: translateY(-50%) rotate(90deg) !important;
-          font-size: 7pt !important;
-          font-weight: 400 !important;
-          color: #111 !important;
-          pointer-events: none !important;
-          white-space: nowrap !important;
-        }
-      `;
+      baseStyle.textContent = frameCss;
       document.head.appendChild(baseStyle);
+    }, buildExportFrameCSS({ includePageRule: false }));
 
-      // Force layout recalc with base CSS applied
-      void pageEl.offsetHeight;
-
-      // --- Measure natural content height ---
-      // Temporarily allow the page to expand so we can measure true content height
-      pageEl.style.setProperty('height', 'auto', 'important');
-      pageEl.style.setProperty('max-height', 'none', 'important');
-      const wsBody = pageEl.querySelector('.ws-body') || pageEl.querySelector('.body');
-      if (wsBody) wsBody.style.setProperty('overflow', 'visible', 'important');
-
-      // Force layout recalc
-      void pageEl.offsetHeight;
-
-      const naturalHeight = pageEl.scrollHeight;
-      const LETTER_HEIGHT_PX = 279 * (96 / 25.4); // ≈ 1053.54px
-
-      // --- CRITICAL: Remove temporary inline styles so CSS rules take over ---
-      pageEl.style.removeProperty('height');
-      pageEl.style.removeProperty('max-height');
-      if (wsBody) wsBody.style.removeProperty('overflow');
-
-      // --- Calculate scale factor ---
-      let scaleFactor = 1;
-      if (naturalHeight > LETTER_HEIGHT_PX) {
-        scaleFactor = Math.max(LETTER_HEIGHT_PX / naturalHeight, 0.5);
-      }
-
-      // --- Inject scale-to-fit CSS using transform (NOT zoom) ---
-      // transform:scale is spec-compliant and Puppeteer renders it identically
-      // to the screen preview, unlike the non-standard zoom property.
-      if (scaleFactor < 1) {
-        const scaleStyle = document.createElement('style');
-        scaleStyle.id = 'ws-pdf-scale';
-        scaleStyle.innerHTML = `
-          .ws-page, .page {
-            /* Use transform:scale for content shrinking — keeps all child
-               positions proportional (images, footer, copyright all stay put) */
-            transform: scale(${scaleFactor}) !important;
-            transform-origin: top left !important;
-            /* Expand the layout box so scaled content fills the Letter page */
-            width: ${216 / scaleFactor}mm !important;
-            height: ${279 / scaleFactor}mm !important;
-            max-height: ${279 / scaleFactor}mm !important;
-            /* Flex must stay for footer pinning */
-            display: flex !important;
-            flex-direction: column !important;
-            overflow: hidden !important;
-          }
-          .ws-body, .body {
-            flex: 1 1 auto !important;
-            min-height: 0 !important;
-            overflow: hidden !important;
-          }
-          .ws-footer, .footer {
-            flex-shrink: 0 !important;
-            width: 100% !important;
-            text-align: center !important;
-            padding: 0 12mm 15px 12mm !important;
-            margin-top: auto !important;
-            color: #111 !important;
-          }
-          .ws-footer-copyright, .footer-copyright {
-            display: none !important;
-          }
-          .ws-footer-info, .footer-info {
-            font-size: 9pt !important;
-            display: flex !important;
-            justify-content: space-between !important;
-            width: 100% !important;
-            align-items: center !important;
-            font-weight: 400 !important;
-          }
-          .ws-footer-info span, .footer-info span {
-            white-space: nowrap !important;
-          }
-        `;
-        document.head.appendChild(scaleStyle);
-      }
+    // ── Step 5b: Fit the content between header and footer (header/footer never scale) ──
+    await page.evaluate(fitWorksheetToPage, {
+      pageHeight: PRINT_PAGE_HEIGHT_PX,
+      minScale: MIN_CONTENT_SCALE,
+      styleId: 'ws-pdf-scale',
     });
 
     // ── Step 6: Generate PDF ──
