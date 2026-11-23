@@ -60,8 +60,10 @@ export function fitWorksheetToPage(options, targetDocument) {
   var minScale = opts.minScale > 0 && opts.minScale <= 1 ? opts.minScale : 0.5;
   var minPageHeight = opts.minPageHeight > 0 ? opts.minPageHeight : 0;
 
-  // Anchored at <body> and !important: neither template nor pasted CSS can override these.
-  var PAGE = 'html>body>.ws-page';
+  // !important, and the ID inside :is() ranks these above the template's own ID-anchored
+  // rules, so neither the template nor pasted CSS can override them. .ws-page also
+  // matches documents wrapped before the page had an ID.
+  var PAGE = 'html>body>:is(#ws-template-page,.ws-page)';
   var BODY = PAGE + '>.ws-body';
   var CONTENT = BODY + '>.ws-body-content';
 
@@ -202,30 +204,30 @@ export function fitWorksheetToPage(options, targetDocument) {
  *
  * Selectors are anchored to the template structure (.ws-page > …) so they never touch
  * pasted content that uses class names such as "page", "header", "body" or "footer".
+ * The ID inside :is() ranks them above the template's own ID-anchored !important rules.
+ * html and body stay at the paper width: wider, and Chrome shrinks the whole PDF page.
  *
  * @param {{includePageRule?: boolean}} [options] includePageRule adds an @page rule
  *   (browser printing). Puppeteer sets the paper size itself, so the PDF export omits it.
  */
 export function buildExportFrameCSS(options) {
   const includePageRule = Boolean(options && options.includePageRule);
+  const page = 'html > body > :is(#ws-template-page, .ws-page)';
   return `
 ${includePageRule ? '@page { size: 216mm 279mm; margin: 0; }' : ''}
 *, *::before, *::after { box-sizing: border-box; }
-html {
-  width: 216mm; height: 279mm;
-  margin: 0; padding: 0;
-  overflow: hidden;
+html:is(#ws-template-page, html), body:is(#ws-template-page, body) {
+  width: auto !important; height: 279mm !important;
+  margin: 0 !important; padding: 0 !important;
+  overflow: hidden !important;
 }
-body {
-  width: 216mm; height: 279mm;
-  margin: 0; padding: 0;
-  background: white;
-  -webkit-print-color-adjust: exact;
-  print-color-adjust: exact;
-  overflow: hidden;
+body:is(#ws-template-page, body) {
+  background: white !important;
+  -webkit-print-color-adjust: exact !important;
+  print-color-adjust: exact !important;
 }
 /* Flex column layout pins the footer to the bottom of the sheet */
-body > .ws-page {
+${page} {
   width: 216mm !important;
   height: 279mm !important;
   min-height: 0 !important;
@@ -239,15 +241,15 @@ body > .ws-page {
   overflow: hidden !important;
   position: relative !important;
 }
-.ws-page > .ws-header {
+${page} > .ws-header {
   flex-shrink: 0 !important;
 }
-.ws-page > .ws-body {
+${page} > .ws-body {
   flex: 1 1 auto !important;
   min-height: 0 !important;
   overflow: hidden !important;
 }
-.ws-page > .ws-footer {
+${page} > .ws-footer {
   flex-shrink: 0 !important;
   width: 100% !important;
   text-align: center !important;
@@ -257,10 +259,10 @@ body > .ws-page {
   box-sizing: border-box !important;
 }
 /* Hidden, as in the preview: the vertical sidebar carries the copyright */
-.ws-page > .ws-footer .ws-footer-copyright {
+${page} > .ws-footer .ws-footer-copyright {
   display: none !important;
 }
-.ws-page > .ws-footer .ws-footer-info {
+${page} > .ws-footer .ws-footer-info {
   font-size: 9pt !important;
   display: flex !important;
   justify-content: space-between !important;
@@ -268,10 +270,10 @@ body > .ws-page {
   align-items: center !important;
   font-weight: 400 !important;
 }
-.ws-page > .ws-footer .ws-footer-info span {
+${page} > .ws-footer .ws-footer-info span {
   white-space: nowrap !important;
 }
-.ws-page > .ws-vertical-copyright {
+${page} > .ws-vertical-copyright {
   position: absolute !important;
   left: -193px !important;
   width: 400px !important;

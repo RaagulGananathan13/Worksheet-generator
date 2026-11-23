@@ -204,37 +204,39 @@ function buildEditableSrcdoc(html) {
   // Inject Google Fonts so font changes render in the iframe
   const fontsLink = `<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=Poppins:wght@300;400;500;600;700&family=Roboto:wght@300;400;500;700&family=Open+Sans:wght@300;400;500;600;700&family=Lato:wght@300;400;700&family=Montserrat:wght@300;400;500;600;700&family=Nunito:wght@300;400;500;600;700&family=Raleway:wght@300;400;500;600;700&display=swap">`;
 
+  // The ID inside :is() ranks these highlights above the template's locked header and
+  // footer styles, so selecting or editing header text still shows an outline.
   const editorCSS = `
 ${fontsLink}
 <style id="ws-editor-styles">
-[data-ws-id] { transition: outline 0.1s ease; }
-[data-ws-id]:hover {
+:is(#ws-template-page,html) [data-ws-id] { transition: outline 0.1s ease; }
+:is(#ws-template-page,html) [data-ws-id]:hover {
   outline: 1px dashed rgba(245,124,0,0.4) !important;
   cursor: pointer !important;
 }
-[data-ws-id].ws-selected {
+:is(#ws-template-page,html) [data-ws-id].ws-selected {
   outline: 2px solid rgba(245,124,0,0.8) !important;
   outline-offset: 2px !important;
   background-color: rgba(245,124,0,0.03) !important;
 }
-[data-ws-id].ws-dragging {
+:is(#ws-template-page,html) [data-ws-id].ws-dragging {
   opacity: 0.7 !important;
   outline: 2px dashed rgba(245,124,0,0.6) !important;
   cursor: grabbing !important;
   z-index: 9999 !important;
   position: relative !important;
 }
-[contenteditable]:focus {
+:is(#ws-template-page,html) [contenteditable]:focus {
   outline: 2px solid rgba(76,175,80,0.7) !important;
   outline-offset: 1px !important;
   background-color: rgba(76,175,80,0.03) !important;
   cursor: text !important;
 }
-img[data-ws-id]:hover { outline-color: rgba(245,124,0,0.5) !important; }
-img[data-ws-id].ws-selected { outline: 2px solid rgba(234,88,12,0.8) !important; }
-.ws-empty-visual:hover { outline: 1px dashed rgba(168,85,247,0.4) !important; }
-.ws-empty-visual.ws-selected { outline: 2px solid rgba(168,85,247,0.7) !important; }
-.ws-drop-indicator {
+:is(#ws-template-page,html) img[data-ws-id]:hover { outline-color: rgba(245,124,0,0.5) !important; }
+:is(#ws-template-page,html) img[data-ws-id].ws-selected { outline: 2px solid rgba(234,88,12,0.8) !important; }
+:is(#ws-template-page,html) .ws-empty-visual:hover { outline: 1px dashed rgba(168,85,247,0.4) !important; }
+:is(#ws-template-page,html) .ws-empty-visual.ws-selected { outline: 2px solid rgba(168,85,247,0.7) !important; }
+:is(#ws-template-page,html) .ws-drop-indicator {
   outline: 2px solid rgba(16,185,129,0.8) !important;
   outline-offset: -2px !important;
   background-color: rgba(16,185,129,0.05) !important;
@@ -539,8 +541,8 @@ function buildReadOnlySrcdoc(html) {
   // Inject a style that disables all interaction
   const readOnlyCSS = `
 <style id="ws-readonly-styles">
-  * { cursor: default !important; user-select: text !important; }
-  [contenteditable] { cursor: default !important; }
+  :is(#ws-template-page,html) * { cursor: default !important; user-select: text !important; }
+  :is(#ws-template-page,html) [contenteditable] { cursor: default !important; }
   body { pointer-events: auto; }
 </style>`;
 
