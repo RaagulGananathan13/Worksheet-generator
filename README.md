@@ -140,7 +140,9 @@ The classroom has automated tests. From `automatic grading`:
 npm test
 ```
 
-The browser workflow checks (`node tools/browser_smoke.cjs`, `tools/student_retry_smoke.cjs`, `tools/paper_upload_smoke.cjs`, `tools/workspace_smoke.cjs`) reuse Puppeteer from `backend/node_modules`, so run `npm ci` in `backend` first. The editor has no automated test suite.
+The browser workflow checks (`node tools/browser_smoke.cjs`, `tools/student_retry_smoke.cjs`, `tools/paper_upload_smoke.cjs`, `tools/workspace_smoke.cjs`) reuse Puppeteer from `backend/node_modules`, so run `npm ci` in `backend` first.
+
+The editor has one automated check: run `npm test` in `backend` to confirm the worksheet header and footer stay standard for long or unusual pasted HTML, in the editor preview and in PDF/print output.
 
 ## Keeping data private
 
