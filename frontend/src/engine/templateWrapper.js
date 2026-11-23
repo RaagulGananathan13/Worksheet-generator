@@ -8,39 +8,51 @@ import { fitWorksheetToPage, EDITOR_PAGE_HEIGHT_PX, MIN_CONTENT_SCALE } from './
 
 /**
  * The page frame shared by the English and Sinhala templates: page, body area,
- * watermarks and content box, plus the reset of the header/footer roots. It also keeps
+ * watermarks and content box, plus the reset of the header/footer roots. It keeps
  * pasted worksheet CSS away from everything the template owns. Each template styles
  * its header and footer after it; those rules use the same selectors and must come
  * later to win.
  *
- * - html/body: box properties are locked with !important, so pasted rules such as
- *   `body { max-width: 800px; margin: auto }` or `body { zoom: .8 }` cannot resize or
- *   move the page (and the header with it).
- * - #ws-template-*: an ID outranks every selector in pasted CSS that has no ID.
- *   `all: revert` on the page, body area and content box discards pasted rules for
- *   generic selectors (div, img, *) and colliding class names, while inherited text
- *   styles still come from <body> as in the pasted document. `all: initial` on the
- *   header, footer and copyright roots also cuts that inheritance, and `all: revert`
- *   below them undoes pasted rules there too.
- * - These are normal declarations, so the editor's inline styles still win.
- *   Pasted rules marked !important can still get through.
+ * - Everything is !important and anchored on an ID, so it outranks every pasted rule
+ *   without an ID, including pasted !important rules such as `* { padding: 0 !important }`.
+ *   `html:is(#ws-template-page, html)` only matches <html>; the ID in :is() just lifts
+ *   the specificity the same way.
+ * - `all: initial` on the header, footer and copyright roots cuts inheritance from
+ *   <body>; `all: revert` below them undoes pasted rules for generic selectors
+ *   (div, span, img, td, *) and colliding class names. `all` skips direction and
+ *   unicode-bidi, so those are set explicitly (on html, body and the page too: an RTL
+ *   root moves the scroll origin, and an RTL page shifts left when it overflows).
+ * - Not guarded: pasted ::first-letter / ::first-line rules on generic selectors. Any
+ *   rule matching those pseudo-elements, even a reset, splits the first letter into its
+ *   own box and changes kerning, so guarding them would alter every header.
+ * - The page and body area are reset with `all: revert`: pasted <body> text styles
+ *   still reach the worksheet content, as in the pasted document.
+ * - The body area clips its content, so nothing pasted can paint over the header or
+ *   footer (the PDF has always clipped there).
+ * - The content box keeps inherited text styles at normal priority so the editor's
+ *   property panel can still change them; only its layout is locked.
+ *
+ * Code that must override the frame (page fit, PDF/print frame, editor highlights)
+ * uses selectors with an ID as well, so it still wins.
  */
 export const TEMPLATE_FRAME_CSS = `
-  html,body{display:block!important;position:static!important;float:none!important;width:auto!important;min-width:0!important;max-width:none!important;margin:0!important;padding:0!important;border:0!important;zoom:1!important;transform:none!important}
-  #ws-template-page{all:revert;display:flex;flex-direction:column;position:relative;width:100%;min-height:100%;margin:0;padding:0;background:#fff;box-sizing:border-box;zoom:1}
+  html:is(#ws-template-page,html),body:is(#ws-template-page,body){direction:ltr!important;unicode-bidi:normal!important;display:block!important;position:static!important;float:none!important;width:auto!important;min-width:0!important;max-width:none!important;margin:0!important;padding:0!important;border:0!important;overflow:visible!important;zoom:1!important;transform:none!important;translate:none!important;rotate:none!important;scale:none!important;filter:none!important;opacity:1!important;clip-path:none!important;mask:none!important;writing-mode:horizontal-tb!important;columns:auto!important;content-visibility:visible!important}
+  html:is(#ws-template-page,html)::before,html:is(#ws-template-page,html)::after,
+  body:is(#ws-template-page,body)::before,body:is(#ws-template-page,body)::after{content:none!important}
+  #ws-template-page{all:revert!important;direction:ltr!important;display:flex!important;flex-direction:column!important;position:relative!important;width:100%!important;min-height:100%!important;margin:0!important;padding:0!important;background:#fff!important;box-sizing:border-box!important;zoom:1!important}
 
   /* ═══ BODY ═══ */
-  #ws-template-page>.ws-body{all:revert;display:block;flex:1;position:relative;padding:10mm 12mm 10mm 12mm;box-sizing:border-box}
-  #ws-template-page>.ws-body>.ws-wm-wrap{all:revert;display:block;position:absolute;inset:0;overflow:hidden;pointer-events:none;z-index:0}
+  #ws-template-page>.ws-body{all:revert!important;display:block!important;flex:1!important;position:relative!important;padding:10mm 12mm 10mm 12mm!important;box-sizing:border-box!important;overflow:clip!important}
+  #ws-template-page>.ws-body>.ws-wm-wrap{all:revert!important;display:block!important;position:absolute!important;inset:0!important;overflow:hidden!important;pointer-events:none!important;z-index:0!important}
   #ws-template-page>.ws-body>.ws-wm-wrap>.ws-wm{
-    all:revert;
-    position:absolute;width:180px;opacity:0.06;filter:grayscale(100%);
-    pointer-events:none;user-select:none;transform:rotate(-15deg);
+    all:revert!important;
+    position:absolute!important;width:180px!important;opacity:0.06!important;filter:grayscale(100%)!important;
+    pointer-events:none!important;user-select:none!important;transform:rotate(-15deg)!important;
   }
-  #ws-template-page>.ws-body>.ws-wm-wrap>.ws-wm1{top:20%;right:12%}
-  #ws-template-page>.ws-body>.ws-wm-wrap>.ws-wm2{top:55%;left:8%}
-  #ws-template-page>.ws-body>.ws-wm-wrap>.ws-wm3{bottom:10%;right:15%}
-  #ws-template-page>.ws-body>.ws-body-content{all:revert;display:block;position:relative;z-index:1;box-sizing:border-box}
+  #ws-template-page>.ws-body>.ws-wm-wrap>.ws-wm1{top:20%!important;right:12%!important}
+  #ws-template-page>.ws-body>.ws-wm-wrap>.ws-wm2{top:55%!important;left:8%!important}
+  #ws-template-page>.ws-body>.ws-wm-wrap>.ws-wm3{bottom:10%!important;right:15%!important}
+  #ws-template-page>.ws-body>.ws-body-content{all:revert;display:block!important;position:relative!important;z-index:1!important;box-sizing:border-box!important;float:none!important;inset:auto!important;width:auto!important;min-width:0!important;max-width:none!important;height:auto!important;min-height:0!important;max-height:none!important;margin:0!important;padding:0!important;border:0!important;overflow:visible!important;zoom:1!important;transform:none!important;translate:none!important;rotate:none!important;scale:none!important;writing-mode:horizontal-tb!important;columns:auto!important}
   /* Strip shadows/margins from user's original container */
   .ws-body-content>*{
     box-shadow:none!important;
@@ -57,15 +69,15 @@ export const TEMPLATE_FRAME_CSS = `
   }
 
   /* ═══ HEADER / FOOTER ROOTS ═══ */
-  #ws-template-header,#ws-template-footer,#ws-template-copyright{all:initial;display:block;direction:ltr;box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}
-  #ws-template-header *,#ws-template-footer *{all:revert;margin:0;padding:0;box-sizing:border-box}
+  #ws-template-header,#ws-template-footer,#ws-template-copyright{all:initial!important;display:block!important;direction:ltr!important;unicode-bidi:normal!important;box-sizing:border-box!important;-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important}
+  #ws-template-header *,#ws-template-footer *{all:revert!important;direction:revert!important;unicode-bidi:revert!important;margin:0!important;padding:0!important;box-sizing:border-box!important}
   #ws-template-page::before,#ws-template-page::after,
   #ws-template-page>.ws-body::before,#ws-template-page>.ws-body::after,
   #ws-template-page>.ws-body>.ws-wm-wrap::before,#ws-template-page>.ws-body>.ws-wm-wrap::after,
   #ws-template-page>.ws-body>.ws-body-content::before,#ws-template-page>.ws-body>.ws-body-content::after,
   #ws-template-header::before,#ws-template-header::after,#ws-template-header *::before,#ws-template-header *::after,
   #ws-template-footer::before,#ws-template-footer::after,#ws-template-footer *::before,#ws-template-footer *::after,
-  #ws-template-copyright::before,#ws-template-copyright::after{content:none}
+  #ws-template-copyright::before,#ws-template-copyright::after{content:none!important}
 `;
 
 const TEMPLATE_CSS = `
@@ -86,25 +98,26 @@ const TEMPLATE_CSS = `
 
   /* ═══ HEADER ═══ */
   #ws-template-header, #ws-template-header * { font-family: 'Poppins', Arial, sans-serif !important; }
-  #ws-template-header { padding: 7mm 12mm 5mm 12mm; border-bottom: none; display: flex; gap: 15px; flex-shrink: 0; }
-  #ws-template-header .ws-header-left { width: 120px; flex-shrink: 0; display: flex; flex-direction: column; gap: 12px; align-items: flex-start; }
-  #ws-template-header .ws-header-left img { width: 140px; height: auto; display: block; margin-left: -10px; }
-  #ws-template-header .ws-grade-table { border-collapse: collapse; margin-left: 4px; }
-  #ws-template-header .ws-grade-table td { width: 40px; height: 35px; text-align: center; font-size: 18px; font-weight: 300; color: #555; border: none; }
-  #ws-template-header .ws-grade-table tr:first-child td { border-bottom: 1px solid #777; }
-  #ws-template-header .ws-grade-table td:not(:last-child) { border-right: 1px solid #777; }
+  #ws-template-header { padding: 7mm 12mm 5mm 12mm !important; border-bottom: none !important; display: flex !important; gap: 15px !important; flex-shrink: 0 !important; }
+  #ws-template-header .ws-header-left { width: 120px !important; flex-shrink: 0 !important; display: flex !important; flex-direction: column !important; gap: 12px !important; align-items: flex-start !important; }
+  #ws-template-header .ws-header-left img { width: 140px !important; height: auto !important; display: block !important; margin-left: -10px !important; }
+  #ws-template-header .ws-grade-table { border-collapse: collapse !important; margin-left: 4px !important; }
+  #ws-template-header .ws-grade-table td { width: 40px !important; height: 35px !important; text-align: center !important; font-size: 18px !important; font-weight: 300 !important; color: #555 !important; border: none !important; }
+  #ws-template-header .ws-grade-table tr:first-child td { border-bottom: 1px solid #777 !important; }
+  #ws-template-header .ws-grade-table td:not(:last-child) { border-right: 1px solid #777 !important; }
   #ws-template-header .ws-header-mid { flex: 1 !important; padding: 0 15px !important; display: flex !important; flex-direction: column !important; justify-content: center !important; overflow: hidden !important; }
   #ws-template-header .ws-activity-id { font-size: 15px !important; font-weight: 700 !important; color: #111 !important; margin: 0 0 4px 0 !important; line-height: 1.2 !important; }
-  #ws-template-header .ws-activity-title { font-size: 14px !important; font-weight: 700 !important; color: #111 !important; margin: 0 0 16px 0 !important; line-height: 1.2 !important; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #ws-template-header .ws-activity-title { font-size: 14px !important; font-weight: 700 !important; color: #111 !important; margin: 0 0 16px 0 !important; line-height: 1.2 !important; white-space: nowrap !important; overflow: hidden !important; text-overflow: ellipsis !important; }
   #ws-template-header .ws-form-fields { display: flex !important; flex-direction: column !important; gap: 8px !important; margin: 0 !important; padding: 0 !important; width: 100% !important; }
   #ws-template-header .ws-form-row { display: flex !important; align-items: baseline !important; gap: 2px !important; font-size: 12px !important; color: #333 !important; width: 100% !important; margin: 0 !important; padding: 0 !important; line-height: 1.2 !important; }
   #ws-template-header .ws-f-label { font-weight: 400 !important; white-space: nowrap !important; color: #333 !important; }
+  #ws-template-header .ws-form-row .ws-f-label:not(:first-child) { margin-left: 4px !important; }
   #ws-template-header .ws-f-line-dashed { flex: 1 !important; border-bottom: 1px dashed #555 !important; margin-bottom: 4px !important; min-width: 20px !important; }
   #ws-template-header .ws-f-line-sm-dashed { width: 60px !important; border-bottom: 1px dashed #555 !important; margin-bottom: 4px !important; }
   #ws-template-header .ws-d-line-dashed { width: 22px !important; border-bottom: 1px dashed #555 !important; margin-bottom: 4px !important; }
   #ws-template-header .ws-d-line-y-dashed { width: 35px !important; border-bottom: 1px dashed #555 !important; margin-bottom: 4px !important; }
   #ws-template-header .ws-d-sep { font-weight: 400 !important; margin: 0 4px !important; color: #333 !important; }
-  #ws-template-header .ws-header-right { width: 125px; flex-shrink: 0; display: flex; align-items: flex-start; justify-content: flex-end; }
+  #ws-template-header .ws-header-right { width: 125px !important; flex-shrink: 0 !important; display: flex !important; align-items: flex-start !important; justify-content: flex-end !important; }
 
   /* ═══ FOOTER ═══ */
   #ws-template-footer, #ws-template-footer *, #ws-template-copyright { font-family: 'Tinos', 'Times New Roman', Times, serif !important; }
@@ -132,17 +145,17 @@ const TEMPLATE_CSS = `
     white-space: nowrap !important;
   }
   #ws-template-copyright {
-    position: absolute;
-    left: -193px;
-    width: 400px;
-    top: 50%;
-    text-align: center;
-    transform: translateY(-50%) rotate(90deg);
-    font-size: 7pt;
-    font-weight: 400;
-    color: #111;
-    pointer-events: none;
-    white-space: nowrap;
+    position: absolute !important;
+    left: -193px !important;
+    width: 400px !important;
+    top: 50% !important;
+    text-align: center !important;
+    transform: translateY(-50%) rotate(90deg) !important;
+    font-size: 7pt !important;
+    font-weight: 400 !important;
+    color: #111 !important;
+    pointer-events: none !important;
+    white-space: nowrap !important;
   }
 
   /* Last, so the page frame rules above cannot reset these */
@@ -150,10 +163,10 @@ const TEMPLATE_CSS = `
     html,body{height:auto!important}
     body{background:none;margin:0;padding:0}
     /* CRITICAL: Keep flex layout in print — removing flex breaks footer pinning */
-    #ws-template-page{margin:0;width:216mm;min-height:279mm;display:flex!important;flex-direction:column!important;overflow:hidden}
-    #ws-template-header{break-inside:avoid;page-break-inside:avoid;flex-shrink:0!important}
-    .ws-body{flex:1 1 auto!important;min-height:0!important;overflow:hidden!important}
-    #ws-template-footer{break-inside:avoid;page-break-inside:avoid;flex-shrink:0!important;margin-top:auto!important}
+    #ws-template-page{margin:0!important;width:216mm!important;min-height:279mm!important;display:flex!important;flex-direction:column!important;overflow:hidden!important}
+    #ws-template-header{break-inside:avoid!important;page-break-inside:avoid!important;flex-shrink:0!important}
+    #ws-template-page>.ws-body{flex:1 1 auto!important;min-height:0!important;overflow:hidden!important}
+    #ws-template-footer{break-inside:avoid!important;page-break-inside:avoid!important;flex-shrink:0!important;margin-top:auto!important}
     /* Keep footer-copyright hidden — matches preview (vertical sidebar handles copyright) */
     #ws-template-footer .ws-footer-copyright{display:none!important}
     /* Keep space-between — matches preview layout */
@@ -186,9 +199,9 @@ const TEMPLATE_HEADER = `
         <div class="ws-form-row">
           <span class="ws-f-label">Date</span>
           <div class="ws-d-line-dashed"></div><span class="ws-d-sep">/</span><div class="ws-d-line-dashed"></div><span class="ws-d-sep">/</span><div class="ws-d-line-y-dashed"></div>
-          <span class="ws-f-label" style="margin-left:4px">Start time</span>
+          <span class="ws-f-label">Start time</span>
           <div class="ws-f-line-dashed"></div>
-          <span class="ws-f-label" style="margin-left:4px">Finish time</span>
+          <span class="ws-f-label">Finish time</span>
           <div class="ws-f-line-dashed"></div>
         </div>
       </div>
