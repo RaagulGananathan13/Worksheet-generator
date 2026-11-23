@@ -4,6 +4,8 @@
  * GeniusBees template (header + body + footer).
  */
 
+import { fitWorksheetToPage, EDITOR_PAGE_HEIGHT_PX, MIN_CONTENT_SCALE } from './pageFit.js';
+
 const TEMPLATE_CSS = `
   *,*::before,*::after{margin:0;padding:0;box-sizing:border-box}
   @page{size:216mm 279mm;margin:0}
@@ -335,107 +337,68 @@ export function getExportHTML(store) {
 }
 
 /**
- * Build a <script> block that measures the natural content height of .ws-page
- * and applies CSS zoom to scale it down if content overflows Letter height.
- * This replicates the PDF export's scale-to-fit logic in the editor iframe,
- * ensuring WYSIWYG parity between the editor preview and PDF output.
+ * Build the <script> the editor and read-only preview inject into their iframe.
+ * It fits the worksheet content between the header and footer with the same
+ * fitWorksheetToPage() the PDF export and printing use, so the preview matches the
+ * output. The header and footer always keep their standard size.
  *
- * Posts a { type:'PAGE_SCALED', height, scaleFactor } message to parent
- * so the Canvas component can resize the iframe container accordingly.
+ * Posts { type:'PAGE_SCALED', height, naturalHeight, scaleFactor } to the parent so
+ * the Canvas component can size the iframe to the page.
  */
 export function buildScaleToFitScript() {
+  const options = JSON.stringify({
+    pageHeight: EDITOR_PAGE_HEIGHT_PX,
+    minPageHeight: EDITOR_PAGE_HEIGHT_PX,
+    minScale: MIN_CONTENT_SCALE,
+    styleId: 'ws-scale-css',
+  });
   return `
 <script id="ws-scale-to-fit">
 (function(){
-  var LETTER_H = 1054; // 279mm at 96dpi
+  var fitWorksheetToPage = ${fitWorksheetToPage.toString()};
+  var options = ${options};
+  var timer = null;
 
-  function scaleToFit(){
-    var page = document.querySelector('.ws-page') || document.querySelector('.page');
-    if(!page) return;
-
-    // Remove any previous scale styling
-    var prev = document.getElementById('ws-scale-css');
-    if(prev) prev.remove();
-    page.style.removeProperty('zoom');
-
-    // Temporarily expand so we can measure natural height
-    var origH = page.style.height;
-    var origMaxH = page.style.maxHeight;
-    var origOverflow = page.style.overflow;
-    page.style.setProperty('height','auto','important');
-    page.style.setProperty('max-height','none','important');
-    page.style.setProperty('overflow','visible','important');
-
-    var wsBody = page.querySelector('.ws-body') || page.querySelector('.body');
-    var origBodyOverflow;
-    if(wsBody){
-      origBodyOverflow = wsBody.style.overflow;
-      wsBody.style.setProperty('overflow','visible','important');
+  function fit(){
+    timer = null;
+    var result;
+    try {
+      result = fitWorksheetToPage(options, document);
+    } catch (err) {
+      if (window.console) console.error('Worksheet fit-to-page failed:', err);
+      return;
     }
-
-    // Force layout recalc
-    void page.offsetHeight;
-
-    var naturalH = page.scrollHeight;
-
-    // Restore original styles
-    if(origH) page.style.height = origH; else page.style.removeProperty('height');
-    if(origMaxH) page.style.maxHeight = origMaxH; else page.style.removeProperty('max-height');
-    if(origOverflow) page.style.overflow = origOverflow; else page.style.removeProperty('overflow');
-    if(wsBody){
-      if(origBodyOverflow) wsBody.style.overflow = origBodyOverflow;
-      else wsBody.style.removeProperty('overflow');
-    }
-
-    // Calculate scale factor
-    var scale = 1;
-    if(naturalH > LETTER_H){
-      scale = Math.max(LETTER_H / naturalH, 0.5);
-    }
-
-    // Apply zoom-based scaling if needed
-    if(scale < 1){
-      var s = document.createElement('style');
-      s.id = 'ws-scale-css';
-      s.innerHTML = 
-        '.ws-page, .page {' +
-        '  zoom: ' + scale + ' !important;' +
-        '  width: 100% !important;' +
-        '  min-height: ' + (LETTER_H / scale) + 'px !important;' +
-        '  overflow: visible !important;' +
-        '}' +
-        '.ws-body, .body {' +
-        '  overflow: visible !important;' +
-        '}';
-      document.head.appendChild(s);
-    }
-
-    // Notify parent of the final scaled page height
-    // After zoom, the visual height is naturalH * scale (capped at LETTER_H)
-    var finalH = scale < 1 ? LETTER_H : naturalH;
     window.parent.postMessage({
       type: 'PAGE_SCALED',
-      height: finalH,
-      naturalHeight: naturalH,
-      scaleFactor: scale
+      height: Math.ceil(result.height),
+      naturalHeight: result.naturalHeight,
+      scaleFactor: result.scale
     }, '*');
   }
-
-  // Run after fonts load and DOM settles
-  if(document.fonts && document.fonts.ready){
-    document.fonts.ready.then(function(){
-      setTimeout(scaleToFit, 150);
-    });
-  } else {
-    setTimeout(scaleToFit, 400);
+  function schedule(delay){
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(fit, delay);
   }
 
-  // Re-run when content changes (editor edits trigger HTML_UPDATED)
-  var observer = new MutationObserver(function(){
-    clearTimeout(observer._timer);
-    observer._timer = setTimeout(scaleToFit, 300);
-  });
-  observer.observe(document.body, { childList:true, subtree:true, characterData:true, attributes:true });
+  // First fit once web fonts are ready: text size depends on them.
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(function(){ schedule(150); });
+  } else {
+    schedule(400);
+  }
+  // Refit when images or late fonts arrive: an image without fixed dimensions
+  // changes the content height when it loads.
+  window.addEventListener('load', function(){ schedule(50); });
+  document.addEventListener('load', function(e){
+    if (e.target && e.target.tagName === 'IMG') schedule(100);
+  }, true);
+  if (document.fonts && document.fonts.addEventListener) {
+    document.fonts.addEventListener('loadingdone', function(){ schedule(100); });
+  }
+  // Refit after editor changes (typing, dragging, property panel, delete, duplicate).
+  // fitWorksheetToPage only writes to <head>, so it never re-triggers this observer.
+  new MutationObserver(function(){ schedule(300); })
+    .observe(document.body, { childList:true, subtree:true, characterData:true, attributes:true });
 })();
 ` + `</${'script'}>`;
 }
