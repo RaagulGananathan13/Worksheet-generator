@@ -12,6 +12,20 @@ import {
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
+/**
+ * Selector list for part of the template header/footer in both current documents
+ * (ID-anchored, matching the template's own rules) and documents wrapped before the
+ * IDs existed. Anchored to the template structure, so pasted content that reuses a
+ * class name such as "ws-footer" is not restyled.
+ */
+function templateSelector(id, legacyClass, descendant = '') {
+  const tail = descendant ? ` ${descendant}` : '';
+  return `#${id}${tail}, .ws-page > .${legacyClass}${tail}`;
+}
+const HEADER = (descendant) => templateSelector('ws-template-header', 'ws-header', descendant);
+const FOOTER = (descendant) => templateSelector('ws-template-footer', 'ws-footer', descendant);
+const COPYRIGHT = templateSelector('ws-template-copyright', 'ws-vertical-copyright');
+
 let browserInstance = null;
 
 /**
@@ -98,46 +112,48 @@ export async function generatePDFFromHTML(html) {
       <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&family=Tinos:ital,wght@0,400;0,700;1,400;1,700&family=Noto+Sans+Sinhala:wght@300;400;500;600;700&family=Noto+Serif+Sinhala:wght@300;400;500;600;700&display=block" rel="stylesheet">
     `;
 
+    // Selectors match the template's own ID-anchored rules (and the class-based rules of
+    // older documents) at equal or higher specificity; injected last, these win.
     const fontOverrides = `
       <style id="ws-pdf-font-overrides">
         /* ── Footer & Copyright: Use Tinos (Google's TNR equivalent) ── */
-        .ws-footer, .ws-footer *, .ws-vertical-copyright {
+        ${FOOTER()}, ${FOOTER('*')}, ${COPYRIGHT} {
           font-family: 'Tinos', 'Times New Roman', Times, serif !important;
         }
-        .ws-eng-text {
+        ${FOOTER('.ws-eng-text')} {
           font-family: 'Tinos', 'Times New Roman', Times, serif !important;
         }
-        .ws-footer-info {
+        ${FOOTER('.ws-footer-info')} {
           font-size: 9pt !important;
           font-weight: 400 !important;
         }
-        .ws-vertical-copyright {
+        ${COPYRIGHT} {
           font-size: 7pt !important;
           font-weight: 400 !important;
         }
 
         /* ── Header: Poppins + Sinhala fallback ── */
-        .ws-header, .ws-header * {
+        ${HEADER()}, ${HEADER('*')} {
           font-family: 'Poppins', ${isSinhala ? "'Noto Sans Sinhala', " : ""}Arial, sans-serif !important;
         }
-        .ws-activity-id {
+        ${HEADER('.ws-activity-id')} {
           font-size: 15px !important;
           font-weight: 700 !important;
         }
-        .ws-activity-title {
+        ${HEADER('.ws-activity-title')} {
           font-size: 14px !important;
           font-weight: 700 !important;
         }
-        .ws-form-row {
+        ${HEADER('.ws-form-row')} {
           font-size: 12px !important;
         }
 
         ${isSinhala ? `
         /* ── Sinhala footer: Use Noto SERIF Sinhala to match Tinos/Times New Roman serif look ── */
-        .ws-footer-info span:not(.ws-eng-text) {
+        ${FOOTER('.ws-footer-info span:not(.ws-eng-text)')} {
           font-family: 'Noto Serif Sinhala', 'Tinos', 'Times New Roman', serif !important;
         }
-        .ws-vertical-copyright {
+        ${COPYRIGHT} {
           font-family: 'Noto Serif Sinhala', 'Tinos', 'Times New Roman', serif !important;
         }
         /* ── Sinhala body: Keep sans-serif for body/header ── */
