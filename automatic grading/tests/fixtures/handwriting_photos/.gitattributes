@@ -1,2 +1,0 @@
-# Preserve the original JSON bytes so fixture fingerprints survive all checkouts.
-regions/*.json -text

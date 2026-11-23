@@ -1,7 +1,0 @@
-{$AG_DOMAIN} {
-    encode zstd gzip
-    request_body {
-        max_size 64MB
-    }
-    reverse_proxy grading:8001
-}
