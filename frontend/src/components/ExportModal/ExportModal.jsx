@@ -8,6 +8,19 @@ import {
   MIN_CONTENT_SCALE,
   PRINT_PAGE_HEIGHT_PX,
 } from '../../engine/pageFit';
+import { downloadBlob } from '../../utils/helpers';
+
+/** A message for a failed PDF request that tells the user what went wrong. */
+async function pdfErrorMessage(response) {
+  const data = await response.json().catch(() => null);
+  if (data?.message) return data.message;
+  if (response.status === 401) return 'Your session has expired. Please log in again.';
+  if (response.status === 413) return 'This worksheet is too large to send to the server.';
+  if (response.status >= 502 && response.status <= 504) {
+    return 'The server took too long to answer. Please try again in a moment.';
+  }
+  return `The server could not create the PDF (error ${response.status}). Please try again.`;
+}
 
 export default function ExportModal() {
   const originalHTML = useWorksheetStore((s) => s.originalHTML);
@@ -79,32 +92,39 @@ ${bodyContent}
   const handleExportPDF = useCallback(async () => {
     setIsGeneratingPDF(true);
     try {
-      const response = await fetch('/api/worksheets/generate-pdf', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({
-          html: currentHTML,
-          fileName: fileName || 'worksheet',
-        }),
-      });
-
-      if (!response.ok) {
-        const err = await response.json().catch(() => ({}));
-        throw new Error(err.message || 'PDF generation failed');
+      let response;
+      try {
+        response = await fetch('/api/worksheets/generate-pdf', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            html: currentHTML,
+            fileName: fileName || 'worksheet',
+          }),
+        });
+      } catch {
+        throw new Error('Could not reach the server. Check your internet connection and try again.');
       }
 
-      // Download the PDF
+      if (!response.ok) {
+        throw new Error(await pdfErrorMessage(response));
+      }
+
       const blob = await response.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `${(fileName || 'worksheet').replace(/[^a-zA-Z0-9._-]/g, '-')}.pdf`;
-      a.click();
-      URL.revokeObjectURL(url);
+      downloadBlob(blob, `${(fileName || 'worksheet').replace(/[^a-zA-Z0-9._-]/g, '-')}.pdf`);
       setShowExportModal(false);
+
+      const missingImages = Number(response.headers.get('X-Missing-Images')) || 0;
+      if (missingImages > 0) {
+        alert(
+          `The PDF was created, but ${missingImages === 1 ? '1 image' : `${missingImages} images`} ` +
+          'could not be loaded in time and are missing from it. Check that the image links ' +
+          'work, then export again.'
+        );
+      }
     } catch (error) {
       console.error('PDF export failed:', error);
       alert('PDF generation failed: ' + error.message);
@@ -163,14 +183,7 @@ ${bodyContent}
 
   // ── HTML Download ──
   const handleExportHTML = useCallback(() => {
-    const html = currentHTML;
-    const blob = new Blob([html], { type: 'text/html' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'worksheet.html';
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadBlob(new Blob([currentHTML], { type: 'text/html' }), 'worksheet.html');
     setShowExportModal(false);
   }, [currentHTML, setShowExportModal]);
 

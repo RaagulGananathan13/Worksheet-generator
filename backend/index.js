@@ -25,6 +25,21 @@ app.get('/api/health', (_req, res) => {
 app.use('/api/auth', authRoutes);
 app.use('/api/worksheets', worksheetRoutes);
 
+// Requests the JSON parser rejects get a message the editor can show instead of
+// Express's HTML error page (a worksheet over the size limit used to show only
+// "PDF generation failed").
+app.use((err, _req, res, next) => {
+  if (err.type === 'entity.too.large') {
+    return res.status(413).json({
+      message: 'This worksheet is too large to send (over 15 MB). It probably has images pasted into the HTML; use image links instead.',
+    });
+  }
+  if (err.type === 'entity.parse.failed') {
+    return res.status(400).json({ message: 'The request could not be read. Please try again.' });
+  }
+  return next(err);
+});
+
 // ─── Start Server (after DB init) ──────────────────────────
 
 (async () => {

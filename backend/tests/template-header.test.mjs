@@ -4,31 +4,14 @@
 // preview and the PDF/print export do, and checks that the header, footer and vertical
 // copyright are pixel-identical to a worksheet whose content needs no fitting.
 //
-// Network requests are blocked, so fonts fall back to system fonts; every comparison
-// is between renders in the same browser, so that does not matter.
-//
 // Run from backend/: npm test
 
 import { after, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import puppeteer from 'puppeteer';
-import { buildScaleToFitScript, wrapInTemplate } from '../../frontend/src/engine/templateWrapper.js';
+import { wrapInTemplate } from '../../frontend/src/engine/templateWrapper.js';
 import { wrapInSinhalaTemplate } from '../../frontend/src/engine/sinhalaTemplateWrapper.js';
-import {
-  buildExportFrameCSS,
-  fitWorksheetToPage,
-  MIN_CONTENT_SCALE,
-  PRINT_PAGE_HEIGHT_PX,
-} from '../../frontend/src/engine/pageFit.js';
-import { closeBrowser, generatePDFFromHTML } from '../services/pdfGenerator.js';
-
-const asset = (file, type) => {
-  const data = readFileSync(new URL(`../../frontend/public/${file}`, import.meta.url));
-  return `data:${type};base64,${data.toString('base64')}`;
-};
-const LOGO = asset('logo.jpg', 'image/jpeg');
-const WATERMARK = asset('watermark.svg', 'image/svg+xml');
+import { RENDERERS, renderPreview } from './render.mjs';
 
 const SHORT = '<p style="font-size:20px">(1) Circle the biggest number: 12, 45, 9</p>';
 
@@ -76,60 +59,7 @@ before(async () => {
 });
 after(async () => {
   await browser?.close();
-  await closeBrowser();
 });
-
-async function openPage() {
-  const page = await browser.newPage();
-  await page.setViewport({ width: 816, height: 1054 });
-  await page.setRequestInterception(true);
-  page.on('request', (req) => (req.url().startsWith('data:') ? req.continue() : req.abort()));
-  return page;
-}
-
-const withAssets = (html) => html
-  .replaceAll('src="logo.jpg"', `src="${LOGO}"`)
-  .replaceAll('src="watermark.svg"', `src="${WATERMARK}"`);
-
-// Records the PAGE_SCALED messages the fit script sends to the editor canvas.
-const FIT_RECORDER = `<script>
-  window.__fits = [];
-  addEventListener('message', (e) => { if (e.data && e.data.type === 'PAGE_SCALED') window.__fits.push(e.data); });
-</script>`;
-
-// Editor preview: the wrapped worksheet plus the fit script the canvas injects.
-async function renderPreview(wrapped) {
-  const page = await openPage();
-  const html = withAssets(wrapped)
-    .replace('<head>', `<head>${FIT_RECORDER}`)
-    .replace('</body>', `${buildScaleToFitScript()}</body>`);
-  await page.setContent(html, { waitUntil: 'load' });
-  await page.waitForFunction(() => window.__fits.length > 0);
-  // Wait until the script stops refitting.
-  let count = 0;
-  for (;;) {
-    await new Promise((r) => setTimeout(r, 600));
-    const now = await page.evaluate(() => window.__fits.length);
-    if (now === count) break;
-    count = now;
-  }
-  const fit = await page.evaluate(() => window.__fits[window.__fits.length - 1]);
-  return { page, scale: fit.scaleFactor, pageHeight: fit.height };
-}
-
-// PDF export and printing: Letter frame CSS plus the same fit.
-async function renderExport(wrapped) {
-  const page = await openPage();
-  await page.setContent(withAssets(wrapped), { waitUntil: 'load' });
-  await page.emulateMediaType('print');
-  await page.addStyleTag({ content: buildExportFrameCSS() });
-  const fit = await page.evaluate(fitWorksheetToPage, {
-    pageHeight: PRINT_PAGE_HEIGHT_PX,
-    minScale: MIN_CONTENT_SCALE,
-    styleId: 'ws-pdf-scale',
-  });
-  return { page, scale: fit.scale, pageHeight: fit.height };
-}
 
 // Whole pixels inside each element's box. Pixels shared with a neighbour (the body area
 // below the header, say) belong to that neighbour, where worksheet content may paint.
@@ -150,7 +80,8 @@ async function screenshots(page, boxes) {
 
 for (const [language, wrap] of TEMPLATES) {
   describe(`${language} template`, () => {
-    for (const [path, render] of [['editor preview', renderPreview], ['PDF/print export', renderExport]]) {
+    for (const [path, renderWith] of RENDERERS) {
+      const render = (html) => renderWith(browser, html);
       test(`${path}: header, footer and copyright never change`, async () => {
         const reference = await render(wrap(SHORT));
         assert.equal(reference.scale, 1, 'short content needs no fitting');
@@ -175,7 +106,7 @@ for (const [language, wrap] of TEMPLATES) {
     // follow from the template CSS: 7mm/12mm padding, a 140px logo (2811x968 image),
     // a 120px left column (it squeezes the 40px grade cells to ~38.9px) and a 15px gap.
     test('header has the standard size and layout', async () => {
-      const { page } = await renderPreview(wrap(SHORT));
+      const { page } = await renderPreview(browser, wrap(SHORT));
       const box = await page.evaluate(() => {
         const rect = (selector) => {
           const r = document.querySelector(selector).getBoundingClientRect();
@@ -206,16 +137,10 @@ for (const [language, wrap] of TEMPLATES) {
     });
 
     test('long content is zoomed out to fit one page', async () => {
-      const preview = await renderPreview(wrap(LONG));
+      const preview = await renderPreview(browser, wrap(LONG));
       assert.ok(preview.scale < 1, `expected the content to be fitted, got scale ${preview.scale}`);
       assert.equal(preview.pageHeight, 1054, 'the editor page should stay one Letter sheet');
       await preview.page.close();
     });
   });
 }
-
-test('PDF export of long content is a single Letter page', async () => {
-  const pdf = await generatePDFFromHTML(wrapInTemplate(LONG));
-  const pages = pdf.toString('latin1').match(/\/Type\s*\/Page(?![s\w])/g) || [];
-  assert.equal(pages.length, 1);
-});

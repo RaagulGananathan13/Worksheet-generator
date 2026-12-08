@@ -26,26 +26,44 @@ const HEADER = (descendant) => templateSelector('ws-template-header', 'ws-header
 const FOOTER = (descendant) => templateSelector('ws-template-footer', 'ws-footer', descendant);
 const COPYRIGHT = templateSelector('ws-template-copyright', 'ws-vertical-copyright');
 
-let browserInstance = null;
+/**
+ * How long images and fonts get to load. Worksheets link images and fonts on other
+ * servers (S3, Google Fonts, any site a pasted worksheet uses). Waiting for every one
+ * of them with a hard timeout made the whole export fail whenever a single one was slow
+ * or never answered. Now the PDF is made from whatever has loaded by then.
+ */
+const RESOURCE_TIMEOUT_MS = 15000;
+const FONT_TIMEOUT_MS = 5000;
+
+let browserPromise = null;
 
 /**
- * Get or launch a shared Puppeteer browser instance.
- * Reusing the browser avoids cold-start latency on each PDF generation.
+ * Get or launch the shared Puppeteer browser. Reusing it avoids a cold start on each
+ * PDF. Requests that arrive together share one launch, and a browser that crashed or
+ * failed to start is replaced on the next request.
  */
-async function getBrowser() {
-  if (browserInstance && browserInstance.connected) {
-    return browserInstance;
+function getBrowser() {
+  if (!browserPromise) {
+    const launching = puppeteer.launch({
+      headless: true,
+      args: [
+        '--no-sandbox',
+        '--disable-setuid-sandbox',
+        '--disable-dev-shm-usage',
+        '--disable-gpu',
+      ],
+    });
+    browserPromise = launching;
+    launching.then(
+      (browser) => browser.once('disconnected', () => forgetBrowser(launching)),
+      () => forgetBrowser(launching),
+    );
   }
-  browserInstance = await puppeteer.launch({
-    headless: true,
-    args: [
-      '--no-sandbox',
-      '--disable-setuid-sandbox',
-      '--disable-dev-shm-usage',
-      '--disable-gpu',
-    ],
-  });
-  return browserInstance;
+  return browserPromise;
+}
+
+function forgetBrowser(launching) {
+  if (browserPromise === launching) browserPromise = null;
 }
 
 /**
@@ -63,18 +81,38 @@ function getBase64Image(fileName, mimeType) {
 }
 
 /**
- * Convert an HTML string to a PDF buffer.
+ * Convert an HTML string to a PDF.
  *   1. Set viewport to Letter width (216mm ≈ 816px at 96dpi)
- *   2. Inject the Letter page-frame CSS shared with browser printing
- *   3. Fit the worksheet content between the header and footer with the same
+ *   2. Load the worksheet, giving images and fonts a fixed time to arrive
+ *   3. Inject the Letter page-frame CSS shared with browser printing
+ *   4. Fit the worksheet content between the header and footer with the same
  *      fitWorksheetToPage() the editor preview uses (header and footer never scale)
- *   4. Generate the PDF
+ *   5. Generate the PDF
+ *
+ * If the browser crashes during the export (out of memory, say), it is retried once in
+ * a fresh browser.
  *
  * @param {string} html - Full HTML document string
- * @returns {Promise<Buffer>} PDF as a Buffer
+ * @param {{resourceTimeout?: number}} [options] resourceTimeout: ms images and fonts
+ *   get to load (default 15s)
+ * @returns {Promise<{pdf: Buffer, missingImages: string[]}>} the PDF, and the addresses
+ *   of images that could not be loaded in time and are left out of it
  */
-export async function generatePDFFromHTML(html) {
-  const browser = await getBrowser();
+export async function generatePDFFromHTML(html, options = {}) {
+  for (let attempt = 1; ; attempt++) {
+    const browser = await getBrowser();
+    try {
+      return await renderPDF(browser, html, options);
+    } catch (err) {
+      if (browser.connected || attempt > 1) throw err;
+      console.warn('PDF browser crashed, retrying in a new one:', err.message);
+      const current = browserPromise;
+      if (current && (await current.catch(() => null)) === browser) forgetBrowser(current);
+    }
+  }
+}
+
+async function renderPDF(browser, html, { resourceTimeout = RESOURCE_TIMEOUT_MS } = {}) {
   const page = await browser.newPage();
 
   try {
@@ -178,48 +216,51 @@ export async function generatePDFFromHTML(html) {
       deviceScaleFactor: 1,
     });
 
-    // ── Step 3: Load content and wait for all resources ──
-    await page.setContent(processedHtml, {
-      waitUntil: ['networkidle0', 'domcontentloaded'],
-      timeout: 30000,
-    });
+    // ── Step 3: Load the worksheet, giving its images and fonts a fixed time ──
+    // Chrome's own networkidle0 waits until downloads have really finished (Puppeteer's
+    // waitForNetworkIdle() does not: it counts a large image as done once its headers
+    // arrive). Running out of time is not an error: the PDF is made from what has loaded.
+    try {
+      await page.setContent(processedHtml, {
+        waitUntil: ['domcontentloaded', 'networkidle0'],
+        timeout: resourceTimeout,
+      });
+    } catch (err) {
+      if (err.name !== 'TimeoutError') throw err;
+      // The worksheet's own HTML must have been read; only its images and fonts may lag
+      if (await page.evaluate(() => document.readyState === 'loading')) throw err;
+      console.warn(`PDF export: some images or fonts were still loading after ${resourceTimeout} ms`);
+    }
 
-    // ── Step 3b: Robust font loading — wait until specific fonts are actually available ──
-    // document.fonts.ready resolves too early on some systems. Instead, we actively
-    // check that the required font families have loaded before proceeding.
+    // document.fonts.ready resolves too early on some systems, so also check that the
+    // template fonts are really available (bounded, like everything else here).
     const requiredFonts = ['Poppins', 'Tinos'];
     if (isSinhala) requiredFonts.push('Noto Sans Sinhala', 'Noto Serif Sinhala');
+    await page.evaluate(async (fonts, timeoutMs) => {
+      if (!document.fonts) return;
+      const deadline = Date.now() + timeoutMs;
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+      await Promise.race([document.fonts.ready, sleep(timeoutMs)]);
+      while (Date.now() < deadline && !fonts.every((f) => document.fonts.check(`16px "${f}"`))) {
+        await sleep(200);
+      }
+    }, requiredFonts, FONT_TIMEOUT_MS);
 
-    try {
-      await page.evaluate(async (fonts) => {
-        // Wait for the FontFaceSet to be ready first
-        if (document.fonts && document.fonts.ready) {
-          await document.fonts.ready;
-        }
-
-        // Then actively check each font family with a timeout
-        const checkFont = (family) => {
-          return new Promise((resolve) => {
-            const maxAttempts = 20; // 20 × 500ms = 10 seconds max per font
-            let attempts = 0;
-            const check = () => {
-              if (document.fonts && document.fonts.check(`16px "${family}"`)) {
-                resolve(true);
-              } else if (attempts++ < maxAttempts) {
-                setTimeout(check, 500);
-              } else {
-                console.warn(`Font "${family}" did not load within timeout`);
-                resolve(false);
-              }
-            };
-            check();
-          });
-        };
-
-        await Promise.all(fonts.map(f => checkFont(f)));
-      }, requiredFonts);
-    } catch (e) {
-      console.warn('Font loading check failed, continuing with available fonts:', e.message);
+    // Stop whatever is still downloading, so nothing changes the layout after it has
+    // been measured. Images that did not arrive are hidden rather than printed as a
+    // broken-image icon, and reported so the user knows the PDF is missing them.
+    const missingImages = await page.evaluate(() => {
+      window.stop();
+      const missing = [];
+      for (const img of document.images) {
+        if (!img.getAttribute('src') || img.naturalWidth > 0) continue;
+        missing.push(img.currentSrc || img.src);
+        img.style.setProperty('visibility', 'hidden', 'important');
+      }
+      return missing;
+    });
+    if (missingImages.length) {
+      console.warn(`PDF export: ${missingImages.length} image(s) could not be loaded:`, missingImages.map(shortUrl));
     }
 
     // Final settle time — let the renderer apply fonts to all glyphs
@@ -281,18 +322,24 @@ export async function generatePDFFromHTML(html) {
       preferCSSPageSize: false,
     });
 
-    return Buffer.from(pdfBuffer);
+    return { pdf: Buffer.from(pdfBuffer), missingImages };
   } finally {
-    await page.close();
+    // A crashed browser cannot close the page; that must not hide the real error
+    await page.close().catch(() => {});
   }
+}
+
+/** An image address short enough for a log line (data: URLs can be megabytes long). */
+function shortUrl(url) {
+  return url.length > 120 ? `${url.slice(0, 117)}...` : url;
 }
 
 /**
  * Gracefully close the shared browser instance.
  */
 export async function closeBrowser() {
-  if (browserInstance) {
-    await browserInstance.close();
-    browserInstance = null;
-  }
+  const launching = browserPromise;
+  browserPromise = null;
+  const browser = launching && await launching.catch(() => null);
+  if (browser) await browser.close();
 }

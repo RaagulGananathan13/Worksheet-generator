@@ -40,5 +40,6 @@ export function downloadBlob(blob, filename) {
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
-  URL.revokeObjectURL(url);
+  // Revoking right away can cancel the download in some browsers (Firefox)
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
 }

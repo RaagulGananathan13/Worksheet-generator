@@ -87,17 +87,23 @@ router.post('/generate-pdf', requireAuth, async (req, res) => {
     }
 
     const fileName = buildFileName(req.body?.fileName || 'worksheet');
-    const pdfBuffer = await generatePDFFromHTML(html);
+    const { pdf: pdfBuffer, missingImages } = await generatePDFFromHTML(html);
 
     res.set({
       'Content-Type': 'application/pdf',
       'Content-Disposition': `attachment; filename="${fileName}.pdf"`,
       'Content-Length': pdfBuffer.length,
+      // Images that could not be loaded in time; the editor warns the user about them
+      'X-Missing-Images': String(missingImages.length),
+      'Access-Control-Expose-Headers': 'X-Missing-Images',
     });
     res.send(pdfBuffer);
   } catch (error) {
     console.error('PDF generation failed:', error);
-    res.status(500).json({ message: 'Failed to generate PDF.', error: error.message });
+    res.status(500).json({
+      message: 'Failed to generate PDF. Please try again.',
+      error: error.message,
+    });
   }
 });
 
@@ -138,7 +144,7 @@ router.post('/s3', requireAuth, async (req, res) => {
     // 2. Generate PDF from HTML and upload
     let pdfUploaded = false;
     try {
-      const pdfBuffer = await generatePDFFromHTML(html);
+      const { pdf: pdfBuffer } = await generatePDFFromHTML(html);
       await s3Client.send(new PutObjectCommand({
         Bucket: bucketName,
         Key: pdfKey,
@@ -314,7 +320,7 @@ router.put('/:id', requireAuth, async (req, res) => {
     // Re-generate and upload PDF
     let pdfUploaded = false;
     try {
-      const pdfBuffer = await generatePDFFromHTML(html);
+      const { pdf: pdfBuffer } = await generatePDFFromHTML(html);
       const pdfKey = worksheet.s3_pdf_key || worksheet.s3_html_key.replace(/\.html$/, '.pdf');
       await s3Client.send(new PutObjectCommand({
         Bucket: bucketName,
