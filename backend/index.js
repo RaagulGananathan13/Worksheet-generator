@@ -59,7 +59,7 @@ app.use((err, _req, res, next) => {
         if (status.ok) {
           console.log(`PDF export ready: ${status.browser} ${status.version} (${status.ms} ms)`);
         } else {
-          console.error(`PDF export is NOT working: ${status.error}\nPDF export fix: ${status.hint}`);
+          console.error(`PDF export is NOT working: ${status.error}\nPDF export fix: ${status.hint}\nServer:`, status.server);
         }
       });
     });

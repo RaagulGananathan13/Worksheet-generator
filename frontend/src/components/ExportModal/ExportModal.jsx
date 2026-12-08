@@ -16,7 +16,8 @@ async function pdfErrorMessage(response) {
   if (data?.message) return data.error ? `${data.message}\nReason: ${data.error}` : data.message;
   if (response.status === 401) return 'Your session has expired. Please log in again.';
   if (response.status === 413) return 'This worksheet is too large to send to the server.';
-  if (response.status >= 502 && response.status <= 504) {
+  // 502-504 from a proxy, 520-527 from Cloudflare when the server is slow or down
+  if ((response.status >= 502 && response.status <= 504) || (response.status >= 520 && response.status <= 527)) {
     return 'The server took too long to answer. Please try again in a moment.';
   }
   return `The server could not create the PDF (error ${response.status}). Please try again.`;

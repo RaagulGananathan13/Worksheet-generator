@@ -50,6 +50,29 @@ test('the PDF self-test reports a working engine', async () => {
   assert.equal(status.ok, true, `self-test failed: ${status.error}`);
   assert.match(status.version, /Chrome\/\d+/);
   assert.equal(status.node, process.version);
+  assert.ok(status.server.totalMemoryMB > 0, 'reports the server memory');
+});
+
+test('several exports at once all succeed', async () => {
+  const results = await Promise.all([1, 2, 3].map((n) => generatePDFFromHTML(wrapInTemplate(`<p>(${n}) Export ${n}</p>`))));
+  for (const { pdf } of results) assert.equal(pageCount(pdf), 1);
+});
+
+// A Chrome that stops responding used to hold the export for minutes. A page whose script
+// never ends keeps the renderer just as busy.
+test('an export in a browser that stops responding fails fast, then the next one works', async () => {
+  const started = Date.now();
+  await assert.rejects(
+    generatePDFFromHTML(wrapInTemplate('<p>(1) Busy</p><script>for (;;) {}</script>'), { resourceTimeout: 1000 }),
+    (err) => {
+      assert.match(err.message, /did not respond within \d+ s \(while loading the worksheet, in .+\); the first try: /);
+      return true;
+    },
+  );
+  assert.ok(Date.now() - started < 30000, `took ${Date.now() - started} ms`);
+
+  const { pdf } = await generatePDFFromHTML(wrapInTemplate('<p>(1) Back to normal</p>'));
+  assert.equal(pageCount(pdf), 1);
 });
 
 test('a browser that cannot start comes with a fix for the server', () => {
