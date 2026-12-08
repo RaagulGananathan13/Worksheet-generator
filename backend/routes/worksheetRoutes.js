@@ -3,6 +3,7 @@ import { S3Client, PutObjectCommand, DeleteObjectCommand, GetObjectCommand } fro
 import { randomUUID } from 'crypto';
 import { requireAuth } from '../middleware/authMiddleware.js';
 import { generatePDFFromHTML } from '../services/pdfGenerator.js';
+import { PdfEngineError, setupProblem } from '../services/pdfBrowser.js';
 import { getPool } from '../services/db.js';
 
 const router = Router();
@@ -100,9 +101,15 @@ router.post('/generate-pdf', requireAuth, async (req, res) => {
     res.send(pdfBuffer);
   } catch (error) {
     console.error('PDF generation failed:', error);
-    res.status(500).json({
-      message: 'Failed to generate PDF. Please try again.',
-      error: error.message,
+    const engineDown = error instanceof PdfEngineError;
+    const fix = engineDown ? error.hint : setupProblem();
+    if (fix) console.error(`PDF export fix: ${fix}`);
+    // `error` is the reason, shown to the user under the message
+    res.status(engineDown ? 503 : 500).json({
+      message: engineDown
+        ? 'The PDF engine on the server is not working right now.'
+        : 'Failed to generate PDF. Please try again.',
+      error: String(error.message || error).split('\n')[0].slice(0, 300),
     });
   }
 });

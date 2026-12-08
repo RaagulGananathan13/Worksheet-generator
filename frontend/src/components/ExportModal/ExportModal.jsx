@@ -13,7 +13,7 @@ import { downloadBlob } from '../../utils/helpers';
 /** A message for a failed PDF request that tells the user what went wrong. */
 async function pdfErrorMessage(response) {
   const data = await response.json().catch(() => null);
-  if (data?.message) return data.message;
+  if (data?.message) return data.error ? `${data.message}\nReason: ${data.error}` : data.message;
   if (response.status === 401) return 'Your session has expired. Please log in again.';
   if (response.status === 413) return 'This worksheet is too large to send to the server.';
   if (response.status >= 502 && response.status <= 504) {
@@ -88,51 +88,6 @@ ${bodyContent}
 </html>`;
   }, [currentHTML, extractBodyContent]);
 
-  // ── SERVER-SIDE PDF EXPORT: Guarantees true Letter (612×792pt) via Puppeteer ──
-  const handleExportPDF = useCallback(async () => {
-    setIsGeneratingPDF(true);
-    try {
-      let response;
-      try {
-        response = await fetch('/api/worksheets/generate-pdf', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({
-            html: currentHTML,
-            fileName: fileName || 'worksheet',
-          }),
-        });
-      } catch {
-        throw new Error('Could not reach the server. Check your internet connection and try again.');
-      }
-
-      if (!response.ok) {
-        throw new Error(await pdfErrorMessage(response));
-      }
-
-      const blob = await response.blob();
-      downloadBlob(blob, `${(fileName || 'worksheet').replace(/[^a-zA-Z0-9._-]/g, '-')}.pdf`);
-      setShowExportModal(false);
-
-      const missingImages = Number(response.headers.get('X-Missing-Images')) || 0;
-      if (missingImages > 0) {
-        alert(
-          `The PDF was created, but ${missingImages === 1 ? '1 image' : `${missingImages} images`} ` +
-          'could not be loaded in time and are missing from it. Check that the image links ' +
-          'work, then export again.'
-        );
-      }
-    } catch (error) {
-      console.error('PDF export failed:', error);
-      alert('PDF generation failed: ' + error.message);
-    } finally {
-      setIsGeneratingPDF(false);
-    }
-  }, [currentHTML, fileName, token, setShowExportModal]);
-
   // ── BROWSER PRINT: Uses system print dialog with Letter CSS hints ──
   const handlePrint = useCallback(() => {
     const html = buildPrintDocument();
@@ -180,6 +135,57 @@ ${bodyContent}
     setTimeout(triggerPrint, 3000);
     setShowExportModal(false);
   }, [buildPrintDocument, setShowExportModal]);
+
+  // ── SERVER-SIDE PDF EXPORT: Guarantees true Letter (612×792pt) via Puppeteer ──
+  const handleExportPDF = useCallback(async () => {
+    setIsGeneratingPDF(true);
+    try {
+      let response;
+      try {
+        response = await fetch('/api/worksheets/generate-pdf', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            html: currentHTML,
+            fileName: fileName || 'worksheet',
+          }),
+        });
+      } catch {
+        throw new Error('Could not reach the server. Check your internet connection and try again.');
+      }
+
+      if (!response.ok) {
+        throw new Error(await pdfErrorMessage(response));
+      }
+
+      const blob = await response.blob();
+      downloadBlob(blob, `${(fileName || 'worksheet').replace(/[^a-zA-Z0-9._-]/g, '-')}.pdf`);
+      setShowExportModal(false);
+
+      const missingImages = Number(response.headers.get('X-Missing-Images')) || 0;
+      if (missingImages > 0) {
+        alert(
+          `The PDF was created, but ${missingImages === 1 ? '1 image' : `${missingImages} images`} ` +
+          'could not be loaded in time and are missing from it. Check that the image links ' +
+          'work, then export again.'
+        );
+      }
+    } catch (error) {
+      console.error('PDF export failed:', error);
+      // The browser makes the same PDF from its print window, so the user is never stuck
+      const printInstead = window.confirm(
+        `PDF generation failed: ${error.message}\n\n` +
+        'You can still save the worksheet as a PDF from your browser: press OK, then ' +
+        'choose "Save as PDF" as the printer.'
+      );
+      if (printInstead) handlePrint();
+    } finally {
+      setIsGeneratingPDF(false);
+    }
+  }, [currentHTML, fileName, token, setShowExportModal, handlePrint]);
 
   // ── HTML Download ──
   const handleExportHTML = useCallback(() => {

@@ -1,4 +1,3 @@
-import puppeteer from 'puppeteer';
 import { readFileSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
@@ -9,6 +8,10 @@ import {
   PRINT_PAGE_HEIGHT_PX,
   MIN_CONTENT_SCALE,
 } from '../../frontend/src/engine/pageFit.js';
+import { wrapInTemplate } from '../../frontend/src/engine/templateWrapper.js';
+import { closeBrowser, dropBrowser, getBrowser, runningBrowser, setupProblem } from './pdfBrowser.js';
+
+export { closeBrowser };
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -30,40 +33,53 @@ const COPYRIGHT = templateSelector('ws-template-copyright', 'ws-vertical-copyrig
  * How long images and fonts get to load. Worksheets link images and fonts on other
  * servers (S3, Google Fonts, any site a pasted worksheet uses). Waiting for every one
  * of them with a hard timeout made the whole export fail whenever a single one was slow
- * or never answered. Now the PDF is made from whatever has loaded by then.
+ * or never answered. Now the PDF is made from whatever has loaded by then. 30s is what
+ * the export used to wait before failing, so nothing that made it in before is left
+ * out now (a large S3 image can take over 20s on a slow connection). With the font check
+ * the worst case stays near 40s, well under Cloudflare's 100s limit.
  */
-const RESOURCE_TIMEOUT_MS = 15000;
+const RESOURCE_TIMEOUT_MS = 30000;
 const FONT_TIMEOUT_MS = 5000;
 
-let browserPromise = null;
+/** The self-test result is reused for this long, so the health URL cannot overload Chrome. */
+const CHECK_MAX_AGE_MS = 60000;
+
+let engineStatus = null;
+let engineCheck = null;
 
 /**
- * Get or launch the shared Puppeteer browser. Reusing it avoids a cold start on each
- * PDF. Requests that arrive together share one launch, and a browser that crashed or
- * failed to start is replaced on the next request.
+ * Whether PDF export works on this server: exports a tiny worksheet the normal way.
+ * Runs at startup (see index.js) and behind GET /api/health/pdf, at most once a minute;
+ * concurrent callers share one run.
+ *
+ * @returns {Promise<{ok: boolean, browser?: string, version?: string, error?: string,
+ *   hint?: string, node: string, ms: number, checkedAt: string}>}
  */
-function getBrowser() {
-  if (!browserPromise) {
-    const launching = puppeteer.launch({
-      headless: true,
-      args: [
-        '--no-sandbox',
-        '--disable-setuid-sandbox',
-        '--disable-dev-shm-usage',
-        '--disable-gpu',
-      ],
-    });
-    browserPromise = launching;
-    launching.then(
-      (browser) => browser.once('disconnected', () => forgetBrowser(launching)),
-      () => forgetBrowser(launching),
-    );
+export function checkPdfEngine() {
+  if (engineCheck) return engineCheck;
+  if (engineStatus && Date.now() - Date.parse(engineStatus.checkedAt) < CHECK_MAX_AGE_MS) {
+    return Promise.resolve(engineStatus);
   }
-  return browserPromise;
-}
-
-function forgetBrowser(launching) {
-  if (browserPromise === launching) browserPromise = null;
+  engineCheck = (async () => {
+    const started = Date.now();
+    try {
+      await generatePDFFromHTML(wrapInTemplate('<p>(1) PDF check</p>'), { resourceTimeout: 5000 });
+      const { name, version } = runningBrowser() || {};
+      engineStatus = { ok: true, browser: name, version };
+    } catch (err) {
+      engineStatus = {
+        ok: false,
+        error: err.message,
+        hint: err.hint || setupProblem() || 'See the server log for the full error.',
+      };
+    }
+    engineStatus.node = process.version;
+    engineStatus.ms = Date.now() - started;
+    engineStatus.checkedAt = new Date().toISOString();
+    engineCheck = null;
+    return engineStatus;
+  })();
+  return engineCheck;
 }
 
 /**
@@ -90,11 +106,12 @@ function getBase64Image(fileName, mimeType) {
  *   5. Generate the PDF
  *
  * If the browser crashes during the export (out of memory, say), it is retried once in
- * a fresh browser.
+ * a fresh browser. If no browser can start at all, it throws a PdfEngineError whose
+ * `hint` says how to fix the server.
  *
  * @param {string} html - Full HTML document string
  * @param {{resourceTimeout?: number}} [options] resourceTimeout: ms images and fonts
- *   get to load (default 15s)
+ *   get to load (default 30s)
  * @returns {Promise<{pdf: Buffer, missingImages: string[]}>} the PDF, and the addresses
  *   of images that could not be loaded in time and are left out of it
  */
@@ -106,8 +123,7 @@ export async function generatePDFFromHTML(html, options = {}) {
     } catch (err) {
       if (browser.connected || attempt > 1) throw err;
       console.warn('PDF browser crashed, retrying in a new one:', err.message);
-      const current = browserPromise;
-      if (current && (await current.catch(() => null)) === browser) forgetBrowser(current);
+      await dropBrowser(browser);
     }
   }
 }
@@ -320,6 +336,8 @@ async function renderPDF(browser, html, { resourceTimeout = RESOURCE_TIMEOUT_MS 
       printBackground: true,
       margin: { top: '0', right: '0', bottom: '0', left: '0' },
       preferCSSPageSize: false,
+      // Puppeteer's 30s default is tight for a small, busy server
+      timeout: 60000,
     });
 
     return { pdf: Buffer.from(pdfBuffer), missingImages };
@@ -332,14 +350,4 @@ async function renderPDF(browser, html, { resourceTimeout = RESOURCE_TIMEOUT_MS 
 /** An image address short enough for a log line (data: URLs can be megabytes long). */
 function shortUrl(url) {
   return url.length > 120 ? `${url.slice(0, 117)}...` : url;
-}
-
-/**
- * Gracefully close the shared browser instance.
- */
-export async function closeBrowser() {
-  const launching = browserPromise;
-  browserPromise = null;
-  const browser = launching && await launching.catch(() => null);
-  if (browser) await browser.close();
 }

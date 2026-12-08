@@ -5,7 +5,7 @@ import express from 'express';
 import cors from 'cors';
 import authRoutes from './routes/authRoutes.js';
 import worksheetRoutes from './routes/worksheetRoutes.js';
-import { closeBrowser } from './services/pdfGenerator.js';
+import { checkPdfEngine, closeBrowser } from './services/pdfGenerator.js';
 import { initDatabase } from './services/db.js';
 
 const app = express();
@@ -18,6 +18,13 @@ app.use(express.json({ limit: '15mb' }));
 
 app.get('/api/health', (_req, res) => {
   res.json({ ok: true, service: 'worksheet-backend' });
+});
+
+// Whether PDF export works on this server and, if not, why and how to fix it. Exports a
+// tiny worksheet at most once a minute, so it is safe to open after every deploy.
+app.get('/api/health/pdf', async (_req, res) => {
+  const status = await checkPdfEngine();
+  res.status(status.ok ? 200 : 503).json(status);
 });
 
 // ─── Routes ────────────────────────────────────────────────
@@ -47,6 +54,14 @@ app.use((err, _req, res, next) => {
     await initDatabase();
     app.listen(port, () => {
       console.log(`Worksheet backend listening on http://localhost:${port}`);
+      // Start Chrome now (downloading it if needed) and report whether PDF export works
+      checkPdfEngine().then((status) => {
+        if (status.ok) {
+          console.log(`PDF export ready: ${status.browser} ${status.version} (${status.ms} ms)`);
+        } else {
+          console.error(`PDF export is NOT working: ${status.error}\nPDF export fix: ${status.hint}`);
+        }
+      });
     });
   } catch (err) {
     console.error('Failed to start server:', err.message);
