@@ -1,5 +1,7 @@
 import { execFile } from 'node:child_process';
+import { once } from 'node:events';
 import { existsSync, statfsSync } from 'node:fs';
+import { mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import { dirname, join } from 'node:path';
@@ -19,6 +21,7 @@ import puppeteer from 'puppeteer';
  *   - runs at most a few exports at once, so a burst of exports cannot use up the memory
  *   - replaces the browser after many exports and closes it when unused, so its memory
  *     use cannot creep up
+ *   - keeps Chrome's working files off a nearly full disk when it can (storagePlan)
  *   - downloads the headless shell when no Puppeteer browser is installed
  *   - explains failures with a fix, for the startup log and GET /api/health/pdf
  */
@@ -29,9 +32,18 @@ const require = createRequire(import.meta.url);
 const LAUNCH_ARGS = [
   '--no-sandbox',
   '--disable-setuid-sandbox',
-  '--disable-dev-shm-usage',
   '--disable-gpu',
+  // Chrome's cache is kept in its profile; worksheets reuse few files, so keep it small
+  '--disk-cache-size=33554432',
 ];
+
+/** Memory-backed folder Chrome normally keeps its shared memory in, on Linux. */
+const SHM_DIR = process.env.PDF_SHM_DIR || '/dev/shm';
+/** /dev/shm with less room than this is a container's 64 MB one, too small for Chrome. */
+const ROOMY_SHM_MB = 256;
+/** Below this much free disk, Chrome's profile goes to /dev/shm (if it has room). */
+const LOW_DISK_MB = 1024;
+const PROFILE_PREFIX = 'puppeteer_dev_chrome_profile-';
 
 const SYSTEM_BROWSERS = {
   linux: [
@@ -51,8 +63,11 @@ const SYSTEM_BROWSERS = {
 /** A Chrome call with no answer for this long fails (Puppeteer waits 3 minutes by default). */
 const PROTOCOL_TIMEOUT_MS = 45000;
 const LAUNCH_TIMEOUT_MS = 60000;
-/** Exports rendered at the same time; others wait their turn. Each uses 100 MB or more. */
-const MAX_PARALLEL = Math.max(1, Number(process.env.PDF_MAX_PARALLEL) || 2);
+/**
+ * Exports rendered at the same time; others wait their turn. Each uses 100 MB or more,
+ * so a server with under 1.5 GB of memory renders one at a time.
+ */
+const MAX_PARALLEL = Math.max(1, Number(process.env.PDF_MAX_PARALLEL) || (os.totalmem() < 1.5 * 1024 ** 3 ? 1 : 2));
 /** The browser is replaced after this many exports, and closed after this long unused. */
 const EXPORTS_PER_BROWSER = 100;
 const IDLE_CLOSE_MS = 5 * 60 * 1000;
@@ -61,7 +76,9 @@ const FAILED_ENGINE_MS = 10 * 60 * 1000;
 /** A failed download is tried again after this long, in case the network was down. */
 const INSTALL_RETRY_MS = 10 * 60 * 1000;
 
-let current = null; // the shared browser: { ready, browser, name, version, active, served, retired }
+let current = null; // the shared browser: { ready, browser, name, version, profile, active, served, retired }
+let lastLaunch = null; // how the last browser was started, for GET /api/health/pdf
+const liveProfiles = new Set(); // profile folders of browsers this backend runs
 let preferred = null; // name of the browser that started last, tried first next time
 const failedAt = new Map(); // browser name → when an export last failed in it
 let installedAt = 0;
@@ -120,9 +137,36 @@ export async function leaseBrowser({ waitMs }) {
   };
 }
 
-/** Name and version of the browser in use, or null when none is running. */
+/** Name, version and profile folder of the browser in use, or null when none is running. */
 export function runningBrowser() {
-  return current?.browser ? { name: current.name, version: current.version } : null;
+  return current?.browser ? { name: current.name, version: current.version, profile: current.profile } : null;
+}
+
+/**
+ * How the last browser was started: where its shared memory and profile went, and the
+ * browsers that did not start (a missing headless shell shows up here).
+ */
+export function lastBrowserLaunch() {
+  return lastLaunch;
+}
+
+/**
+ * Where Chrome keeps its working files, from the free space (MB) in /dev/shm and in the
+ * temp folder (null where unknown).
+ *
+ * Puppeteer always passes --disable-dev-shm-usage, meant for containers, where /dev/shm
+ * is only 64 MB: Chrome then keeps the shared memory it prints with in the temp folder,
+ * on the disk, where printing can hang or fail once the disk is nearly full. When /dev/shm
+ * has room, Chrome uses it as it normally would, and when the disk is also low, its
+ * profile (cache and other files) goes there too.
+ */
+export function storagePlan({ shmFreeMB, tempFreeMB }) {
+  const useShm = shmFreeMB !== null && shmFreeMB >= ROOMY_SHM_MB;
+  const lowDisk = tempFreeMB !== null && tempFreeMB < LOW_DISK_MB;
+  return {
+    sharedMemory: useShm ? SHM_DIR : os.tmpdir(),
+    profileFolder: useShm && lowDisk ? SHM_DIR : os.tmpdir(),
+  };
 }
 
 /**
@@ -139,23 +183,46 @@ export function setupProblem() {
   return null;
 }
 
+/**
+ * Chrome builds in Puppeteer's cache that this Puppeteer does not use, left by earlier
+ * versions. Each is several hundred MB, and deleting them is safe.
+ */
+export async function unusedChromeBuilds() {
+  try {
+    const cache = await puppeteer.defaultDownloadPath();
+    const current = await puppeteer.browserVersion();
+    const unused = [];
+    for (const browser of await readdir(cache)) {
+      for (const build of await readdir(join(cache, browser)).catch(() => [])) {
+        if (!build.endsWith(`-${current}`)) unused.push(join(cache, browser, build));
+      }
+    }
+    return unused;
+  } catch {
+    return [];
+  }
+}
+
 /** Free memory and disk on the server: Chrome fails to print when either runs out. */
 export function serverResources() {
   const mb = (bytes) => Math.round(bytes / 1048576);
-  const resources = {
+  return {
     freeMemoryMB: mb(os.freemem()),
     totalMemoryMB: mb(os.totalmem()),
     cpus: os.cpus().length,
     load: os.loadavg().map((n) => Number(n.toFixed(2))),
+    tempFreeMB: freeMB(os.tmpdir()),
+    shmFreeMB: freeMB(SHM_DIR),
   };
-  // With --disable-dev-shm-usage Chrome keeps its shared memory in the temp folder
-  for (const [key, dir] of [['tempFreeMB', os.tmpdir()], ['shmFreeMB', '/dev/shm']]) {
-    try {
-      const disk = statfsSync(dir);
-      resources[key] = mb(disk.bavail * disk.bsize);
-    } catch { /* not on this system */ }
+}
+
+function freeMB(dir) {
+  try {
+    const disk = statfsSync(dir);
+    return Math.round((disk.bavail * disk.bsize) / 1048576);
+  } catch {
+    return null; // not on this system
   }
-  return resources;
 }
 
 /** A fix for the server when it is short of memory or disk, or null. */
@@ -165,9 +232,10 @@ export function resourceProblem(resources = serverResources()) {
       'and Chrome needs a few hundred MB to make a PDF. Add memory or a swap file, stop unused programs, or set ' +
       'PDF_MAX_PARALLEL=1 in the backend .env and restart it.';
   }
-  if (resources.tempFreeMB !== undefined && resources.tempFreeMB < 500) {
-    return `The server's disk is almost full: ${resources.tempFreeMB} MB free in ${os.tmpdir()}, where Chrome ` +
-      'keeps its working files. Free up disk space (old logs, for example) and restart the backend.';
+  if (resources.tempFreeMB !== null && resources.tempFreeMB < 500) {
+    return `The server's disk is almost full: ${resources.tempFreeMB} MB free in ${os.tmpdir()}. Free up disk ` +
+      'space (df -h shows it; old Chrome builds in ~/.cache/puppeteer, logs and the npm cache are usual ' +
+      'culprits) and restart the backend.';
   }
   return null;
 }
@@ -213,8 +281,8 @@ function sharedBrowser() {
   if (!current) {
     const entry = { browser: null, active: 0, served: 0, retired: false, idleTimer: null };
     entry.ready = launchFirstWorking().then(
-      ({ browser, name, version }) => {
-        Object.assign(entry, { browser, name, version });
+      ({ browser, name, version, profile }) => {
+        Object.assign(entry, { browser, name, version, profile });
         browser.once('disconnected', () => {
           if (current === entry) current = null;
           entry.retired = true;
@@ -266,10 +334,61 @@ async function shutDown(entry) {
       new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('close timed out')), 5000); }),
     ]);
   } catch {
-    chrome?.kill('SIGKILL');
+    if (chrome && chrome.exitCode === null && chrome.signalCode === null) {
+      const exited = once(chrome, 'exit');
+      chrome.kill('SIGKILL');
+      await Promise.race([exited, new Promise((resolve) => { timer = setTimeout(resolve, 3000); })]);
+    }
   } finally {
     clearTimeout(timer);
   }
+  await removeFolder(entry.profile);
+}
+
+async function removeFolder(path) {
+  if (!path) return;
+  await rm(path, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
+  liveProfiles.delete(path);
+}
+
+/**
+ * Remove Chrome profiles left in the temp folder (and /dev/shm) by a Chrome or backend
+ * that was killed: Puppeteer deletes a profile only when its browser closes normally,
+ * and the leftovers pile up until the disk is full. A profile still named on a running
+ * process's command line is in use and kept. Linux only (it reads /proc).
+ */
+async function removeOrphanedProfiles() {
+  if (process.platform !== 'linux') return;
+  const inUse = await profilesInUse();
+  if (!inUse) return;
+  let removed = 0;
+  for (const dir of new Set([os.tmpdir(), SHM_DIR])) {
+    const names = await readdir(dir).catch(() => []);
+    for (const name of names) {
+      if (!/^puppeteer_dev_\w+_profile-/.test(name)) continue;
+      const path = join(dir, name);
+      if (inUse.has(path) || liveProfiles.has(path)) continue;
+      // A recent one may belong to a Chrome that is starting right now
+      const age = await stat(path).then((s) => Date.now() - s.mtimeMs, () => 0);
+      if (age < 60 * 60 * 1000) continue;
+      await rm(path, { recursive: true, force: true }).then(() => removed++, () => {});
+    }
+  }
+  if (removed) console.log(`PDF export: removed ${removed} Chrome profile folder(s) left by killed browsers`);
+}
+
+/** The --user-data-dir of every running process, or null if /proc cannot be read. */
+async function profilesInUse() {
+  const pids = await readdir('/proc').catch(() => null);
+  if (!pids) return null;
+  const used = new Set();
+  for (const pid of pids) {
+    if (!/^\d+$/.test(pid)) continue;
+    // Arguments are NUL-separated, or space-separated once Chrome has set its process title
+    const cmdline = await readFile(`/proc/${pid}/cmdline`, 'utf8').catch(() => '');
+    for (const match of cmdline.replaceAll('\0', ' ').matchAll(/--user-data-dir=(\S+)/g)) used.add(match[1]);
+  }
+  return used;
 }
 
 function candidates() {
@@ -288,22 +407,34 @@ function candidates() {
 }
 
 async function launchFirstWorking() {
+  await removeOrphanedProfiles();
+  const plan = storagePlan({ shmFreeMB: freeMB(SHM_DIR), tempFreeMB: freeMB(os.tmpdir()) });
   const failures = [];
   for (const candidate of candidates()) {
+    let profile = null;
     try {
+      // The profile is made here, not by Puppeteer, so it can go to /dev/shm and is
+      // deleted even when Chrome has to be killed
+      profile = await mkdtemp(join(plan.profileFolder, PROFILE_PREFIX));
+      liveProfiles.add(profile);
       const browser = await puppeteer.launch({
         headless: true,
         args: LAUNCH_ARGS,
+        ignoreDefaultArgs: plan.sharedMemory === SHM_DIR ? ['--disable-dev-shm-usage'] : [],
+        userDataDir: profile,
         protocolTimeout: PROTOCOL_TIMEOUT_MS,
         timeout: LAUNCH_TIMEOUT_MS,
         ...candidate.options,
       });
       preferred = candidate.name;
+      const version = await browser.version();
+      lastLaunch = { browser: candidate.name, version, ...plan, unavailable: failures };
       if (failures.length) {
         console.warn(`PDF export: using ${candidate.name}; these did not start:`, failures);
       }
-      return { browser, name: candidate.name, version: await browser.version() };
+      return { browser, name: candidate.name, version, profile };
     } catch (err) {
+      await removeFolder(profile);
       failures.push({ name: candidate.name, message: firstLine(err.message) });
     }
   }

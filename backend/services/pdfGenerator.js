@@ -12,12 +12,14 @@ import { wrapInTemplate } from '../../frontend/src/engine/templateWrapper.js';
 import {
   closeBrowser,
   firstLine,
+  lastBrowserLaunch,
   leaseBrowser,
   PdfEngineError,
   resourceProblem,
   runningBrowser,
   serverResources,
   setupProblem,
+  unusedChromeBuilds,
 } from './pdfBrowser.js';
 
 export { closeBrowser };
@@ -74,7 +76,8 @@ let engineCheck = null;
  * concurrent callers share one run.
  *
  * @returns {Promise<{ok: boolean, browser?: string, version?: string, error?: string,
- *   hint?: string, node: string, server: object, ms: number, checkedAt: string}>}
+ *   hint?: string, server: object, chrome?: object, unusedChromeBuilds?: string[], node: string,
+ *   ms: number, checkedAt: string}>}
  */
 export function checkPdfEngine() {
   if (engineCheck) return engineCheck;
@@ -91,6 +94,16 @@ export function checkPdfEngine() {
       engineStatus = { ok: false, error: err.message, hint: pdfFixHint(err) || 'See the server log for the full error.' };
     }
     engineStatus.server = serverResources();
+    const launch = lastBrowserLaunch();
+    if (launch) {
+      engineStatus.chrome = {
+        sharedMemory: launch.sharedMemory,
+        profileFolder: launch.profileFolder,
+        notStarted: launch.unavailable.map((f) => `${f.name}: ${f.message}`),
+      };
+    }
+    const unused = await unusedChromeBuilds();
+    if (unused.length) engineStatus.unusedChromeBuilds = unused;
     engineStatus.node = process.version;
     engineStatus.ms = Date.now() - started;
     engineStatus.checkedAt = new Date().toISOString();

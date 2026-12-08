@@ -5,10 +5,12 @@
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { existsSync } from 'node:fs';
 import { createServer } from 'node:http';
+import os from 'node:os';
 import { wrapInTemplate } from '../../frontend/src/engine/templateWrapper.js';
 import { checkPdfEngine, closeBrowser, generatePDFFromHTML } from '../services/pdfGenerator.js';
-import { PdfEngineError } from '../services/pdfBrowser.js';
+import { PdfEngineError, runningBrowser, storagePlan, unusedChromeBuilds } from '../services/pdfBrowser.js';
 
 const LONG = `<style>
   .row { font-size: 22px; margin-bottom: 14px; }
@@ -85,4 +87,30 @@ test('a browser that cannot start comes with a fix for the server', () => {
 
   const notInstalled = new PdfEngineError([{ name: "Puppeteer's Chrome", message: 'Could not find Chrome (ver. 149.0.7827.22).' }]);
   assert.match(notInstalled.hint, /npx puppeteer browsers install chrome-headless-shell/);
+});
+
+test('Chrome keeps its working files in /dev/shm when it has room and the disk does not', () => {
+  const tmp = os.tmpdir();
+  // A server like the live one: roomy /dev/shm, nearly full disk
+  assert.deepEqual(storagePlan({ shmFreeMB: 454, tempFreeMB: 135 }), { sharedMemory: '/dev/shm', profileFolder: '/dev/shm' });
+  // Plenty of both: shared memory in /dev/shm as Chrome normally does, profile on disk
+  assert.deepEqual(storagePlan({ shmFreeMB: 2000, tempFreeMB: 50000 }), { sharedMemory: '/dev/shm', profileFolder: tmp });
+  // A container's 64 MB /dev/shm is too small: everything in the temp folder
+  assert.deepEqual(storagePlan({ shmFreeMB: 64, tempFreeMB: 135 }), { sharedMemory: tmp, profileFolder: tmp });
+  // No /dev/shm (Windows, macOS)
+  assert.deepEqual(storagePlan({ shmFreeMB: null, tempFreeMB: 50000 }), { sharedMemory: tmp, profileFolder: tmp });
+});
+
+test("a closed browser's profile folder is deleted", async () => {
+  await generatePDFFromHTML(wrapInTemplate('<p>(1) Profile</p>'));
+  const { profile } = runningBrowser();
+  assert.ok(existsSync(profile), 'the browser has its own profile folder');
+  await closeBrowser();
+  assert.equal(existsSync(profile), false);
+});
+
+test('Chrome builds left by older Puppeteer versions are listed for deleting', async () => {
+  const unused = await unusedChromeBuilds();
+  assert.ok(Array.isArray(unused));
+  for (const build of unused) assert.doesNotMatch(build, /149\.0\.7827\.22$/);
 });
