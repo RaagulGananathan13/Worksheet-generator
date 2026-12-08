@@ -11,6 +11,11 @@
  * Earlier versions zoomed the whole page, so a long worksheet shrank the header
  * together with the content.
  *
+ * Blank space at the top and bottom of the pasted content (margins and padding of its
+ * first and last items) is trimmed, so every worksheet starts the same distance below
+ * the header and its last item ends just above the footer. That space no longer counts
+ * when deciding how far to zoom out.
+ *
  * Used by:
  *   - the editor and read-only preview iframe (templateWrapper.buildScaleToFitScript)
  *   - PDF export through Puppeteer          (backend/services/pdfGenerator.js)
@@ -31,7 +36,8 @@ export const PRINT_PAGE_HEIGHT_PX = (279 * 96) / 25.4;
 export const MIN_CONTENT_SCALE = 0.5;
 
 /**
- * Zoom the worksheet content out just enough to fit between the header and footer.
+ * Zoom the worksheet content out just enough to fit between the header and footer, and
+ * move it up so its first item starts right under the header.
  *
  * The result is a <style id={styleId}> in <head>. Nothing inside <body> is modified,
  * so the editor's MutationObserver is not re-triggered and nothing leaks into saved
@@ -59,6 +65,10 @@ export function fitWorksheetToPage(options, targetDocument) {
   var pageHeight = opts.pageHeight > 0 ? opts.pageHeight : 1054;
   var minScale = opts.minScale > 0 && opts.minScale <= 1 ? opts.minScale : 0.5;
   var minPageHeight = opts.minPageHeight > 0 ? opts.minPageHeight : 0;
+  // Content that sticks out above its box (a label on the first answer box, say) is
+  // moved down into view by up to this much: the 10mm the page used to leave free above
+  // the content. Anything further up was always cut off.
+  var maxOverhang = (10 * 96) / 25.4;
 
   // !important, and the ID inside :is() ranks these above the template's own ID-anchored
   // rules, so neither the template nor pasted CSS can override them. .ws-page also
@@ -112,23 +122,72 @@ export function fitWorksheetToPage(options, targetDocument) {
 
     var bodyStyle = win.getComputedStyle(body);
     var contentStyle = win.getComputedStyle(content);
+    var marginTop = px(contentStyle.marginTop);
     var marginBottom = px(contentStyle.marginBottom);
     var borderY = px(contentStyle.borderTopWidth) + px(contentStyle.borderBottomWidth);
     var available = body.getBoundingClientRect().height -
       px(bodyStyle.paddingTop) - px(bodyStyle.paddingBottom) -
       px(bodyStyle.borderTopWidth) - px(bodyStyle.borderBottomWidth) -
-      px(contentStyle.marginTop) - marginBottom;
+      marginTop - marginBottom;
     var naturalWidth = content.getBoundingClientRect().width;
     var rtl = bodyStyle.direction === 'rtl';
+    var range = doc.createRange ? doc.createRange() : null;
+
+    // Top and bottom of everything the content shows (element boxes and text), relative
+    // to the top of the content box, or null when it shows nothing. Margins and padding
+    // around the first and last items fall outside it.
+    //   top:    where items sit before being moved with position:relative (the editor
+    //           drags that way), so dragging an item never shifts the rest of the sheet
+    //   bottom: where items really are, so an item dragged down keeps its room
+    // Hidden and fixed-position elements are skipped.
+    var shownArea = function (originTop) {
+      var top = Infinity;
+      var bottom = -Infinity;
+      var add = function (rect, shift) {
+        if (rect.width <= 0 && rect.height <= 0) return;
+        if (rect.top - shift < top) top = rect.top - shift;
+        if (rect.bottom > bottom) bottom = rect.bottom;
+      };
+      var walk = function (parent, shift) {
+        for (var node = parent.firstChild; node; node = node.nextSibling) {
+          if (node.nodeType === 3) {
+            if (range && /\S/.test(node.nodeValue)) {
+              range.selectNodeContents(node);
+              add(range.getBoundingClientRect(), shift);
+            }
+          } else if (node.nodeType === 1) {
+            var style = win.getComputedStyle(node);
+            if (style.display === 'none' || style.position === 'fixed') continue;
+            // For position:relative, the computed top is the offset actually applied.
+            var moved = shift + (style.position === 'relative' ? px(style.top) : 0);
+            add(node.getBoundingClientRect(), moved);
+            walk(node, moved);
+          }
+        }
+      };
+      walk(content, 0);
+      return top <= bottom ? { top: top - originTop, bottom: bottom - originTop } : null;
+    };
 
     // Height the content needs when laid out `width` px wide (0 = its natural width),
-    // including whatever overflows its box, such as relatively positioned children.
+    // including whatever overflows its box, such as relatively positioned children, but
+    // not the blank space above its first item or below its last one. `lead` is the
+    // blank space above (negative when something sticks out above the box).
     var measure = function (width) {
       setStyle(probeId, probeCss + (width
         ? CONTENT + '{width:' + width + 'px!important;min-width:0!important;max-width:none!important}'
         : ''));
-      var box = content.getBoundingClientRect().height;
-      return { box: box, extent: Math.max(box, content.scrollHeight + borderY) };
+      var rect = content.getBoundingClientRect();
+      var end = Math.max(rect.height, content.scrollHeight + borderY);
+      var lead = 0;
+      var shown = shownArea(rect.top);
+      if (shown) {
+        lead = Math.max(shown.top, -maxOverhang);
+        // Never more than the overflow extent: parts cut off by an inner overflow:hidden
+        // are measured but not shown.
+        end = Math.min(end, shown.bottom);
+      }
+      return { box: rect.height, lead: lead, extent: Math.max(0, end - lead) };
     };
     var fitsAt = function (scale) {
       return measure(naturalWidth / scale).extent * scale <= available + 0.5;
@@ -169,21 +228,29 @@ export function fitWorksheetToPage(options, targetDocument) {
       }
     }
 
-    if (scale < 1) {
-      var width = reflow ? naturalWidth / scale : naturalWidth;
-      var used = measure(reflow ? width : 0);
-      // A transform does not change layout, so a negative bottom margin shrinks the
-      // box's footprint to its scaled height; the footer then stays where it belongs.
-      // Within the half-pixel fit tolerance, the footprint is clamped so the page
-      // stays exactly one sheet tall. Re-wrapped content fills the full width;
-      // content shrunk as-is is centred.
-      var footprint = used.extent * scale;
-      if (footprint > available && footprint <= available + 0.5) footprint = available;
+    var reflowed = scale < 1 && reflow;
+    var width = naturalWidth / scale;
+    var used = measure(reflowed ? width : 0);
+    // A negative top margin lifts the blank space above the first item out of view
+    // (the body clips it), so the first item starts right under the header.
+    // A transform does not change layout, so the bottom margin sets the box's
+    // footprint to the scaled height of what it shows; the footer then stays where it
+    // belongs. Within the half-pixel fit tolerance, the footprint is clamped so the
+    // page stays exactly one sheet tall. Re-wrapped content fills the full width;
+    // content shrunk as-is is centred.
+    var lift = used.lead * scale;
+    var footprint = used.extent * scale;
+    if (footprint > available && footprint <= available + 0.5) footprint = available;
+    if (scale < 1 || Math.abs(lift) > 0.5 || Math.abs(lift + footprint - used.box) > 0.5) {
       finalCss += CONTENT + '{display:flow-root!important;' +
-        (reflow ? 'width:' + width + 'px!important;min-width:0!important;max-width:none!important;' : '') +
-        'margin-bottom:' + (marginBottom + footprint - used.box) + 'px!important;' +
-        'transform:scale(' + scale + ')!important;' +
-        'transform-origin:' + (!reflow ? '50% 0' : rtl ? '100% 0' : '0 0') + '!important}';
+        (reflowed ? 'width:' + width + 'px!important;min-width:0!important;max-width:none!important;' : '') +
+        'margin-top:' + (marginTop - lift) + 'px!important;' +
+        'margin-bottom:' + (marginBottom + lift + footprint - used.box) + 'px!important;' +
+        (scale < 1
+          ? 'transform:scale(' + scale + ')!important;' +
+            'transform-origin:' + (!reflow ? '50% 0' : rtl ? '100% 0' : '0 0') + '!important'
+          : '') +
+        '}';
     }
 
     removeStyle(probeId);

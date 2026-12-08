@@ -29,6 +29,10 @@ import { fitWorksheetToPage, EDITOR_PAGE_HEIGHT_PX, MIN_CONTENT_SCALE } from './
  *   still reach the worksheet content, as in the pasted document.
  * - The body area clips its content, so nothing pasted can paint over the header or
  *   footer (the PDF has always clipped there).
+ * - The body area has no top padding: the header's own 5mm bottom padding is the gap
+ *   above the content. A 4mm bottom padding keeps the content clear of the footer.
+ *   fitWorksheetToPage() also trims blank space at the top and bottom of the pasted
+ *   content, so the content uses all of the space in between.
  * - The content box keeps inherited text styles at normal priority so the editor's
  *   property panel can still change them; only its layout is locked.
  *
@@ -42,7 +46,7 @@ export const TEMPLATE_FRAME_CSS = `
   #ws-template-page{all:revert!important;direction:ltr!important;display:flex!important;flex-direction:column!important;position:relative!important;width:100%!important;min-height:100%!important;margin:0!important;padding:0!important;background:#fff!important;box-sizing:border-box!important;zoom:1!important}
 
   /* ═══ BODY ═══ */
-  #ws-template-page>.ws-body{all:revert!important;display:block!important;flex:1!important;position:relative!important;padding:10mm 12mm 10mm 12mm!important;box-sizing:border-box!important;overflow:clip!important}
+  #ws-template-page>.ws-body{all:revert!important;display:block!important;flex:1!important;position:relative!important;padding:0 12mm 4mm 12mm!important;box-sizing:border-box!important;overflow:clip!important}
   #ws-template-page>.ws-body>.ws-wm-wrap{all:revert!important;display:block!important;position:absolute!important;inset:0!important;overflow:hidden!important;pointer-events:none!important;z-index:0!important}
   #ws-template-page>.ws-body>.ws-wm-wrap>.ws-wm{
     all:revert!important;
@@ -66,6 +70,10 @@ export const TEMPLATE_FRAME_CSS = `
     padding-top:0!important;
     box-shadow:none!important;
     border:none!important;
+  }
+  /* A box wrapping the whole worksheet loses its bottom padding too */
+  .ws-body-content>:is(div,section,main):only-child{
+    padding-bottom:0!important;
   }
 
   /* ═══ HEADER / FOOTER ROOTS ═══ */
